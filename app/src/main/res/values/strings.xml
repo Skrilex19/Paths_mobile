@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Paths-mobile</string>
+    <string name="mapbox_access_token">pk.eyJ1Ijoic2tyaWxleCIsImEiOiJjbXVsN3JiNmowMXdtMnhzYmhpem56ZnY1In0.MLgzqwR-pQeVv9L2biXEBw</string>
+</resources>
