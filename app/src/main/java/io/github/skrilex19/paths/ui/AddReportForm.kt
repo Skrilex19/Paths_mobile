@@ -1,0 +1,190 @@
+package io.github.skrilex19.paths.ui
+
+
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSearchBarState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.mapbox.maps.extension.style.style
+import io.github.skrilex19.paths.network.RetrofitClient
+import io.github.skrilex19.paths.network.TokenManager
+import io.github.skrilex19.paths.network.CategoryResponse
+import io.github.skrilex19.paths.network.ReportRequest
+import kotlinx.coroutines.launch
+import java.nio.file.WatchEvent
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import android.annotation.SuppressLint
+
+@SuppressLint("MissingPermission")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
+
+    var categories by remember { mutableStateOf<List<CategoryResponse>>(emptyList()) }
+    var selectedCategory by remember { mutableStateOf<CategoryResponse?>(null) }
+    var expandedDropdown by remember { mutableStateOf(false) }
+
+    var description by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(true) }
+
+    val fusedLocationClient = remember { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)}
+
+    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var isLocationLoading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        try {
+            categories = reportApi.getCategories()
+            isLoading = false
+        } catch (e: Exception) {
+            Toast.makeText(context, "Błąd pobierania kategorii: ${e.message}", Toast.LENGTH_SHORT).show()
+            isLoading = false
+        }
+
+        try {
+            fusedLocationClient.getCurrentLocation(
+                Priority.PRIORITY_HIGH_ACCURACY,
+                null
+            ).addOnSuccessListener {location ->
+                if (location != null){
+                    userLocation = Pair(location.latitude, location.longitude)
+                }
+                isLocationLoading = false
+            }.addOnFailureListener {
+                isLocationLoading = false
+            }
+        } catch (e: SecurityException){
+            isLocationLoading = false
+        }
+    }
+
+    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+        Text("Dodaj nowe zgłoszenie", style = MaterialTheme.typography.titleLarge)
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (isLoading) {
+            CircularProgressIndicator()
+        } else {
+            ExposedDropdownMenuBox(
+                expanded = expandedDropdown,
+                onExpandedChange = { expandedDropdown = !expandedDropdown }
+            ) {
+                OutlinedTextField(
+                    value = selectedCategory?.name ?: "Wybierz kategorię",
+                    onValueChange = {},
+                    readOnly = true,
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
+                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                )
+
+                ExposedDropdownMenu(
+                    expanded = expandedDropdown,
+                    onDismissRequest = { expandedDropdown = false }
+                ) {
+                    categories.forEach { category ->
+                        DropdownMenuItem(
+                            text = { Text(category.name) },
+                            onClick = {
+                                selectedCategory = category
+                                expandedDropdown = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            OutlinedTextField(
+                value = description,
+                onValueChange = { description = it },
+                label = { Text("Opis zagrożenia (opcjonalnie)") },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 3
+            )
+
+
+
+            if(isLocationLoading) {
+                Text("Ustalanie pozycji GPS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            } else if (userLocation != null){
+                Text("Pozycja zgloszenia: ${String.format("%.4f", userLocation!!.first)}, ${String.format("%.4f",userLocation!!.second)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            else{
+                Text("Nie udało się ustalić pozycji GPS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    if (selectedCategory == null) {
+                        Toast.makeText(context, "Musisz wybrać kategorię!", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    if (userLocation == null) {
+                        Toast.makeText(context, "Czekam na sygnał GPS", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    coroutineScope.launch {
+                        try {
+                            val request = ReportRequest(
+                                description = description,
+                                imageUrl = null,
+                                lon = userLocation!!.second,
+                                lat = userLocation!!.first,
+                                categoryId = selectedCategory!!.id
+                            )
+                            val response = reportApi.addReport(request)
+                            Toast.makeText(
+                                context,
+                                "Dodano: ${response["message"]}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            onFormSubmitted()
+                        } catch (e: Exception) {
+                            Toast.makeText(
+                                context,
+                                "Błąd dodawnia: ${e.message}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Wyślij zgłoszenie")
+            }
+        }
+    }
+}
