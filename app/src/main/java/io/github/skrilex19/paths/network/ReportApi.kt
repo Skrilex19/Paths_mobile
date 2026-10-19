@@ -26,7 +26,8 @@ data class ReportResponse(
     val lon: Double,
     val lat: Double,
     val categoryName: String,
-    val authorNickname: String
+    val authorNickname: String,
+    val radius: Int
 )
 interface ReportApi {
     @GET("api/reports/categories")
@@ -44,4 +45,6 @@ interface ReportApi {
         @retrofit2.http.Query("isConfirmed") isConfirmed: Boolean,
         ): Map<String, String>
 
+    @GET("api/reports/bbox")
+    suspend fun getReportsInBoundingBox(@Query("minLon") minLon: Double, @Query("minLat") minLat: Double, @Query("maxLon") maxLon: Double, @Query("maxLat") maxLat: Double): List<ReportResponse>
 }

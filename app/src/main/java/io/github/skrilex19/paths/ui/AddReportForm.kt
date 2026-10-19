@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import android.annotation.SuppressLint
+import io.github.skrilex19.paths.getCategoryIcon
+
 
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalMaterial3Api::class)
@@ -98,7 +100,7 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
                 onExpandedChange = { expandedDropdown = !expandedDropdown }
             ) {
                 OutlinedTextField(
-                    value = selectedCategory?.name ?: "Wybierz kategorię",
+                    value = selectedCategory?.let { "${getCategoryIcon(it.name)} ${it.name}" } ?: "Wybierz kategorie",
                     onValueChange = {},
                     readOnly = true,
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
@@ -111,7 +113,7 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
                 ) {
                     categories.forEach { category ->
                         DropdownMenuItem(
-                            text = { Text(category.name) },
+                            text = { Text("${getCategoryIcon(category.name)} ${category.name}") },
                             onClick = {
                                 selectedCategory = category
                                 expandedDropdown = false
