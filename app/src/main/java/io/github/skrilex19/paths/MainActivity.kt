@@ -64,6 +64,10 @@ import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
 import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
+import io.github.skrilex19.paths.local.AppDataBase
+import io.github.skrilex19.paths.local.LocalCategory
+import io.github.skrilex19.paths.local.LocalReport
+import io.github.skrilex19.paths.local.scheduleSyncWork
 import io.github.skrilex19.paths.network.ReportResponse
 import io.github.skrilex19.paths.network.RetrofitClient
 import io.github.skrilex19.paths.network.TokenManager
@@ -221,6 +225,8 @@ fun MapScreen(){
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedReportForDetails by remember { mutableStateOf<ReportResponse?>(null) }
 
+    val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
+
     var hasLocationPermission by remember { mutableStateOf(
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     ) }
@@ -233,23 +239,65 @@ fun MapScreen(){
         if (!hasLocationPermission) {
             permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
         }
+        try {
+            scheduleSyncWork(context)
+            val remoteCategories = reportApi.getCategories()
+            reportDao.insertCategories(
+                remoteCategories.map { LocalCategory(it.id,it.name,it.description) }
+            )
+        } catch (e: Exception){
+            e("MAP_ALERTS", "Nie udało ssię wstępnie pobrać kategorii: ${e.message}")
+        }
     }
     LaunchedEffect(refreshTrigger, currentBounds) {
         val bounds = currentBounds
         if (bounds != null) {
             try {
-                reports = reportApi.getReportsInBoundingBox(
+                val remoteReports = reportApi.getReportsInBoundingBox(
                     minLon = bounds.southwest.longitude(),
                     minLat = bounds.southwest.latitude(),
                     maxLon = bounds.northeast.longitude(),
                     maxLat = bounds.northeast.latitude(),
                 )
-                d("MAP_ALERTS", "Pobrano z BBOX raportów: ${reports.size}")
-                reports.forEach {
-                    d("MAP_ALERTS","-> id${it.id}, kat='${it.categoryName}, radius=${it.radius}")
+                reports = remoteReports
+                d("MAP_ALERTS", "Pobrano z BBOX (ONLINE) raportów: ${reports.size}")
+
+                val localEntitles = remoteReports.map {report ->
+                    LocalReport(
+                        id = report.id,
+                        description = report.description,
+                        imageUrl = report.imageUrl,
+                        lon = report.lon,
+                        lat = report.lat,
+                        categoryName = report.categoryName,
+                        authorNickname = report.authorNickname,
+                        radius = report.radius
+                    )
                 }
+                reportDao.insertReports(localEntitles)
             } catch (e: Exception) {
-                e("MAP_ALERTS", "Błąd pobieranie raportów: ${e.message}")
+                e("MAP_ALERTS", "Błąd pobieranie raportów: ${e.message} -> Wczytuje z SQLite")
+
+                val catchedReports = reportDao.getReportsInBoundingBox(
+                    minLon = bounds.southwest.longitude(),
+                    minLat = bounds.southwest.latitude(),
+                    maxLon = bounds.northeast.longitude(),
+                    maxLat = bounds.northeast.latitude()
+                )
+                reports = catchedReports.map { local ->
+                    ReportResponse(
+                        id = local.id,
+                        description = local.description,
+                        imageUrl = local.imageUrl,
+                        lon = local.lon,
+                        lat = local.lat,
+                        categoryName = local.categoryName,
+                        authorNickname = local.authorNickname,
+                        radius = local.radius
+                    )
+
+                }
+                d("MAP_ALERTS", "Wczytano z SQLite (OFFLINE) raportów: ${reports.size}")
             }
         }
 

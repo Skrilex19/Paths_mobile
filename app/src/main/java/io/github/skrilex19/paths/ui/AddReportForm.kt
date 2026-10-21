@@ -40,6 +40,9 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import android.annotation.SuppressLint
 import io.github.skrilex19.paths.getCategoryIcon
+import io.github.skrilex19.paths.local.LocalCategory
+import io.github.skrilex19.paths.local.LocalReport
+import io.github.skrilex19.paths.local.scheduleSyncWork
 
 
 @SuppressLint("MissingPermission")
@@ -50,7 +53,7 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
     val coroutineScope = rememberCoroutineScope()
 
     val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
-
+    val reportDao = remember { io.github.skrilex19.paths.local.AppDataBase.getDatabase(context).reportDao()}
     var categories by remember { mutableStateOf<List<CategoryResponse>>(emptyList()) }
     var selectedCategory by remember { mutableStateOf<CategoryResponse?>(null) }
     var expandedDropdown by remember { mutableStateOf(false) }
@@ -64,10 +67,15 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
     var isLocationLoading by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         try {
-            categories = reportApi.getCategories()
+            val remoteCategories = reportApi.getCategories()
+            categories = remoteCategories
+            reportDao.insertCategories(
+                remoteCategories.map { LocalCategory(it.id, it.name, it.description)}
+            )
             isLoading = false
         } catch (e: Exception) {
-            Toast.makeText(context, "Błąd pobierania kategorii: ${e.message}", Toast.LENGTH_SHORT).show()
+            val localCategories = reportDao.getAllCategories()
+            categories = localCategories.map { CategoryResponse(it.id, it.name, it.description) }
             isLoading = false
         }
 
@@ -175,11 +183,28 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
                             ).show()
                             onFormSubmitted()
                         } catch (e: Exception) {
+                            val offlineReportRequest = LocalReport(
+                                id = -System.currentTimeMillis(),
+                                description = description,
+                                imageUrl = null,
+                                lon = userLocation!!.second,
+                                lat = userLocation!!.first,
+                                categoryName = selectedCategory!!.name,
+                                authorNickname = "Lokalnie (pending_sync)",
+                                radius = 100,
+                                categoryId = selectedCategory!!.id,
+                                pendingSync = true
+                            )
+                            reportDao.insertSingleReport(offlineReportRequest)
+                            scheduleSyncWork(context)
+
                             Toast.makeText(
                                 context,
-                                "Błąd dodawnia: ${e.message}",
+                                "Brak sieci! Zapsiano lokalnie (pending_sync)",
                                 Toast.LENGTH_LONG
                             ).show()
+                            onFormSubmitted()
+
                         }
                     }
                 },

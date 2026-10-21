@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -58,10 +59,15 @@ dependencies {
     implementation("com.mapbox.maps:android:11.2.0")
     implementation("com.mapbox.extension:maps-compose:11.2.0")
 
-    implementation("com.squareup.retrofit2:retrofit:2.9.0")
     implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.11.0")
     implementation("androidx.security:security-crypto-ktx:1.1.0-alpha06")
 
+    var roomVersion = "2.7.2"
+    implementation("androidx.room:room-runtime:$roomVersion")
+    implementation("androidx.room:room-ktx:$roomVersion")
+    ksp("androidx.room:room-compiler:$roomVersion")
     implementation("com.google.android.gms:play-services-location:21.2.0")
+
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 }
