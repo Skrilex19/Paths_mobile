@@ -6,6 +6,7 @@ import android.graphics.Color.parseColor
 import android.location.Geocoder
 import com.mapbox.geojson.Point
 import android.os.Bundle
+import android.service.autofill.OnClickAction
 import android.util.Log.d
 import android.util.Log.e
 import androidx.activity.ComponentActivity
@@ -15,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -35,16 +37,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
-
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Color.Companion.Transparent
 import androidx.compose.ui.platform.LocalFocusManager
@@ -59,6 +67,9 @@ import com.mapbox.maps.extension.compose.MapboxMap
 import com.mapbox.maps.extension.compose.MapEffect
 import com.mapbox.maps.extension.compose.annotation.ViewAnnotation
 import com.mapbox.maps.extension.compose.annotation.generated.PolygonAnnotation
+import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
+import com.mapbox.maps.plugin.animation.easeTo
+import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
@@ -68,6 +79,7 @@ import io.github.skrilex19.paths.local.AppDataBase
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
 import io.github.skrilex19.paths.local.scheduleSyncWork
+import io.github.skrilex19.paths.network.CategoryResponse
 import io.github.skrilex19.paths.network.ReportResponse
 import io.github.skrilex19.paths.network.RetrofitClient
 import io.github.skrilex19.paths.network.TokenManager
@@ -75,6 +87,7 @@ import io.github.skrilex19.paths.ui.AddReportForm
 import io.github.skrilex19.paths.ui.LoginScreen
 import io.github.skrilex19.paths.ui.RegisterScreen
 import io.github.skrilex19.paths.ui.ReportDetailsSheet
+import io.github.skrilex19.paths.ui.ProfileScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -84,7 +97,7 @@ import kotlin.math.*
 
 
 enum class AppScreen{
-    LOGIN, REGISTER, MAP
+    LOGIN, REGISTER, MAP, PROFILE
 }
 data class ReportCluster(
     val categoryName: String,
@@ -92,34 +105,60 @@ data class ReportCluster(
     val lat: Double,
     val reports: List<ReportResponse>
 )
-fun clusterReports(reports: List<ReportResponse>, bounds: CoordinateBounds?): List<ReportCluster>{
+fun clusterReports(reports: List<ReportResponse>, bounds: CoordinateBounds?, zoom: Double): List<ReportCluster> {
     if (bounds == null || reports.isEmpty()) return emptyList()
 
-    val lonThreshold = abs(bounds.northeast.longitude() - bounds.southwest.longitude()) * 0.08
-    val latThreshold = abs(bounds.northeast.latitude() - bounds.southwest.latitude()) * 0.08
+    if (zoom >= 13.8) {
+        return reports.map { report ->
+            ReportCluster(
+                categoryName = report.categoryName,
+                lon = report.lon,
+                lat = report.lat,
+                reports = listOf(report)
+            )
+        }
+    }
+
+    val lonThreshold = abs(bounds.northeast.longitude() - bounds.southwest.longitude()) * 0.13
+    val latThreshold = abs(bounds.northeast.latitude() - bounds.southwest.latitude()) * 0.07
 
     val clusters = mutableListOf<ReportCluster>()
     val usedReportIds = mutableSetOf<Long>()
 
     for (report in reports) {
         if (report.id in usedReportIds) continue
-        val nearbySameCategory = reports.filter { other ->
-            other.id !in usedReportIds && other.categoryName == report.categoryName && abs(other.lon - report.lon) <= lonThreshold && abs(other.lat - report.lat) <= latThreshold }
 
-        nearbySameCategory.forEach { usedReportIds.add(it.id) }
+        val clusterGroup = mutableListOf(report)
+        usedReportIds.add(report.id)
 
-        clusters.add(
-            ReportCluster(
-                categoryName = report.categoryName,
-                lon = report.lon,
-                lat = report.lat,
-                reports = nearbySameCategory
+        var added: Boolean
+        do {
+            val centerLon = clusterGroup.map { it.lon }.average()
+            val centerLat = clusterGroup.map { it.lat }.average()
+
+            val newlyFound = reports.filter { other ->
+                other.id !in usedReportIds && abs(other.lon - centerLon) <= lonThreshold && abs(
+                    other.lat - centerLat
+                ) <= latThreshold
+            }
+            newlyFound.forEach { usedReportIds.add(it.id) }
+            clusterGroup.addAll(newlyFound)
+            added = newlyFound.isNotEmpty()
+        } while (added)
+            val lon = clusterGroup.map { it.lon }.average()
+            val lat = clusterGroup.map { it.lat }.average()
+            clusters.add(
+                ReportCluster(
+                    categoryName = if (clusterGroup.all { it.categoryName == report.categoryName }) report.categoryName else "MIXED",
+                    lon = lon,
+                    lat = lat,
+                    reports = clusterGroup
+
+                )
             )
-        )
     }
     return clusters
 }
-
 fun createCirclePolygon(centerLon: Double, centerLat: Double, radiusMeters: Int, pointsCount: Int = 64): List<List<Point>>{
     val latRadius = radiusMeters / 111320.0
     val lonRadius = radiusMeters / (111320.0 * cos(toRadians(centerLat)))
@@ -147,6 +186,7 @@ fun getCategoryIcon(categoryName: String): String {
         "Mgła" -> "🌫️"
         "Deszcz" -> "🌧️"
         "Burza" -> "⛈️"
+        "MIXED" -> "🚨"
         else -> "⚠️"
     }
 }
@@ -164,6 +204,7 @@ fun getCategoryColors(categoryName: String): Pair<String, String> {
         "Mgła" -> Pair("#CFD8DC", "#455A64")
         "Deszcz" -> Pair("#BBDEFB", "#1565C0")
         "Burza" -> Pair("#E1BEE7", "#6A1B9A")
+        "MIXED" -> Pair("#FCE4EC","#AD1457")
         else -> Pair("#FFECB3", "#FF8F00")
     }
 }
@@ -176,7 +217,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var currentScreen by remember {
-                mutableStateOf(if (tokenManager.getToken() != null) AppScreen.MAP else AppScreen.LOGIN)
+                mutableStateOf(if (tokenManager.isTokenValid()) AppScreen.MAP else AppScreen.LOGIN)
             }
 
             when (currentScreen) {
@@ -196,7 +237,26 @@ class MainActivity : ComponentActivity() {
                 }
 
                 AppScreen.MAP -> {
-                    MapScreen()
+                    MapScreen(
+                        onSessionExpired = {
+                            tokenManager.clearToken()
+                            currentScreen = AppScreen.LOGIN
+                        },
+                        onNavigateToProfile = {
+                            currentScreen = AppScreen.PROFILE
+                        }
+                    )
+                }
+
+                AppScreen.PROFILE -> {
+                    ProfileScreen(
+                        tokenManager = tokenManager,
+                        onBackToMap = {currentScreen = AppScreen.MAP},
+                        onLogout = {
+                            tokenManager.clearToken()
+                            currentScreen = AppScreen.LOGIN
+                        }
+                    )
                 }
             }
         }
@@ -204,9 +264,10 @@ class MainActivity : ComponentActivity() {
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MapScreen(){
+fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit = {}) {
     val context = LocalContext.current
     val tokenManager = remember { TokenManager(context) }
+    var currentCenter by remember { mutableStateOf<Point?>(null) }
 
     val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
     var reports by remember { mutableStateOf<List<ReportResponse>>(emptyList()) }
@@ -214,38 +275,66 @@ fun MapScreen(){
     var recenterTrigger by remember { mutableStateOf(0) }
     var currentBounds by remember { mutableStateOf<CoordinateBounds?>(null) }
 
+    var currentZoom by remember { mutableStateOf(0.0)}
+    var targetZoom by remember { mutableStateOf(0.0) }
+
     var searchQuery by remember { mutableStateOf("") }
-    var searchedLocation by remember { mutableStateOf<Point?>(null)}
+    var searchedLocation by remember { mutableStateOf<Point?>(null) }
     var searchSuggestions by remember { mutableStateOf<List<android.location.Address>>(emptyList()) }
-    var showSuggestions by remember { mutableStateOf(false)}
+    var showSuggestions by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
 
+    var draftCategory by remember { mutableStateOf<CategoryResponse?>(null) }
+    var draftDescription by remember {mutableStateOf("")}
     var showBottomSheet by remember { mutableStateOf(false) }
+    var isPickingLocation by remember { mutableStateOf(false) }
+    var customReportLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedReportForDetails by remember { mutableStateOf<ReportResponse?>(null) }
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
 
-    var hasLocationPermission by remember { mutableStateOf(
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-    ) }
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted: Boolean ->
         hasLocationPermission = isGranted
     }
     LaunchedEffect(Unit) {
+        if (!tokenManager.isTokenValid()){
+            onSessionExpired()
+            return@LaunchedEffect
+        }
         if (!hasLocationPermission) {
             permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        try {
+            val refreshed = reportApi.refreshToken()
+            tokenManager.saveToken(refreshed.token)
+            d("MAP_ALERTS", "Odświeżono token JWT na kolejne 7 dni")
+        } catch (e: retrofit2.HttpException){
+            if (e.code() == 401 || e.code() == 403){
+                onSessionExpired()
+                return@LaunchedEffect
+            }
+        } catch (e: Exception){
+            e("MAP_ALERTS", "Brak sieci do odświeżania tokenu: ${e.message}")
         }
         try {
             scheduleSyncWork(context)
             val remoteCategories = reportApi.getCategories()
             reportDao.insertCategories(
-                remoteCategories.map { LocalCategory(it.id,it.name,it.description) }
+                remoteCategories.map { LocalCategory(it.id, it.name, it.description) }
             )
-        } catch (e: Exception){
+        } catch (e: Exception) {
             e("MAP_ALERTS", "Nie udało ssię wstępnie pobrać kategorii: ${e.message}")
         }
     }
@@ -259,10 +348,10 @@ fun MapScreen(){
                     maxLon = bounds.northeast.longitude(),
                     maxLat = bounds.northeast.latitude(),
                 )
-                reports = remoteReports
+                reports = (reports + remoteReports).associateBy {it.id}.values.toList()
                 d("MAP_ALERTS", "Pobrano z BBOX (ONLINE) raportów: ${reports.size}")
 
-                val localEntitles = remoteReports.map {report ->
+                val localEntitles = remoteReports.map { report ->
                     LocalReport(
                         id = report.id,
                         description = report.description,
@@ -284,7 +373,7 @@ fun MapScreen(){
                     maxLon = bounds.northeast.longitude(),
                     maxLat = bounds.northeast.latitude()
                 )
-                reports = catchedReports.map { local ->
+                val localMapped = catchedReports.map { local ->
                     ReportResponse(
                         id = local.id,
                         description = local.description,
@@ -297,25 +386,25 @@ fun MapScreen(){
                     )
 
                 }
+                reports = (reports + localMapped).associateBy { it.id }.values.toList()
                 d("MAP_ALERTS", "Wczytano z SQLite (OFFLINE) raportów: ${reports.size}")
             }
         }
 
     }
     LaunchedEffect(searchQuery) {
-        if (searchQuery.length >= 3 && showSuggestions){
+        if (searchQuery.length >= 3 && showSuggestions) {
             delay(400)
             try {
                 val geocoder = Geocoder(context, Locale.getDefault())
-                val results = withContext(Dispatchers.IO){
+                val results = withContext(Dispatchers.IO) {
                     geocoder.getFromLocationName(searchQuery, 4)
                 }
                 searchSuggestions = results ?: emptyList()
-            } catch (e : Exception){
+            } catch (e: Exception) {
                 searchSuggestions = emptyList()
             }
-        }
-        else{
+        } else {
             searchSuggestions = emptyList()
         }
     }
@@ -326,7 +415,7 @@ fun MapScreen(){
 
             selectedReportForDetails?.let { selected ->
                 if (selected.radius > 0) {
-                    val (fillHex,borderHex) = getCategoryColors(selected.categoryName)
+                    val (fillHex, borderHex) = getCategoryColors(selected.categoryName)
                     PolygonAnnotation(
                         points = createCirclePolygon(selected.lon, selected.lat, selected.radius),
                         fillColorInt = parseColor(borderHex),
@@ -336,54 +425,89 @@ fun MapScreen(){
                 }
             }
 
-            val cluster = clusterReports(reports, currentBounds)
-            cluster.forEach { cluster ->
-                key(cluster.categoryName, cluster.lon, cluster.lat) {
+            val clusters = clusterReports(reports, currentBounds, currentZoom)
+            reports.forEach { report ->
+                val cluster = clusters.find {it.reports.first().id == report.id}
+                key(report.id) {
+                    val currentCluster by rememberUpdatedState(cluster)
                     ViewAnnotation(
                         options = viewAnnotationOptions {
-                            geometry(fromLngLat(cluster.lon, cluster.lat))
+                            geometry(
+                                if (cluster != null) fromLngLat(cluster.lon, cluster.lat)
+                                else fromLngLat(0.0, -85.0)
+                            )
+                            visible(cluster != null)
                             allowOverlap(true)
                             allowOverlapWithPuck(true)
                             annotationAnchor {
-                                anchor(ViewAnnotationAnchor.BOTTOM)
+                                anchor(ViewAnnotationAnchor.CENTER)
                             }
                         }
                     ) {
-                        val icon = getCategoryIcon(cluster.categoryName)
-                        val count = cluster.reports.size
-                        val (fillHex, borderHex) = getCategoryColors(cluster.categoryName)
-                        val isSelected = selectedReportForDetails != null && cluster.reports.any {it.id == selectedReportForDetails?.id}
-
+                        val activeCluster = currentCluster
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .background(
-                                    color = if (isSelected) Color(parseColor(fillHex)) else Color.White,
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .border(
-                                    width = if(isSelected) 2.5.dp else 1.5.dp,
-                                    color = if(isSelected) Color(parseColor(borderHex)) else MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(50)
-                                )
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .clickable{
-                                    selectedReportForDetails = cluster.reports.first()
-                                }
+                            modifier = Modifier.size(width = 84.dp, height = 42.dp)
                         )
                         {
-                            Text(
-                                text = if (count > 1) "$icon $count" else icon,
-                                fontSize = 22.sp
-                            )
+                            if (activeCluster != null) {
+                                val icon = getCategoryIcon(activeCluster.categoryName)
+                                val count = activeCluster.reports.size
+                                val (fillHex, borderHex) = getCategoryColors(activeCluster.categoryName)
+                                val isSelected = selectedReportForDetails != null && activeCluster.reports.any { it.id == selectedReportForDetails?.id }
+
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .background(
+                                            color = if (isSelected) Color(parseColor(fillHex)) else Color.White,
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                        .border(
+                                            width = if (isSelected) 2.5.dp else 1.5.dp,
+                                            color = if (isSelected) Color(parseColor(borderHex)) else MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(50)
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .clickable {
+                                            if (count > 1) {
+                                                targetZoom = maxOf(currentZoom + 2.0, 14.2)
+                                                searchedLocation = fromLngLat(
+                                                    activeCluster.lon,
+                                                    activeCluster.lat
+                                                )
+                                            } else {
+                                                selectedReportForDetails =
+                                                    activeCluster.reports.first()
+                                            }
+                                        }
+                                )
+                                {
+                                    Text(
+                                        text = if (count > 1) "$icon $count" else icon,
+                                        fontSize = 22.sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.size(1.dp))
+                            }
                         }
                     }
                 }
             }
             MapEffect(Unit) { mapView ->
                 mapView.mapboxMap.loadStyle("mapbox://styles/skrilex/cmumom74t003901r1ebi487pf")
-
-                if (hasLocationPermission) {
+                mapView.mapboxMap.subscribeMapIdle {
+                    val cameraOptions = mapView.mapboxMap.cameraState.toCameraOptions()
+                    currentCenter = mapView.mapboxMap.cameraState.center
+                    currentZoom = mapView.mapboxMap.cameraState.zoom
+                    currentBounds = mapView.mapboxMap.coordinateBoundsForCamera(cameraOptions)
+                }
+            }
+            MapEffect(hasLocationPermission){ mapView ->
+                if(hasLocationPermission){
                     mapView.location.updateSettings {
                         enabled = true
                     }
@@ -391,32 +515,31 @@ fun MapScreen(){
                         mapView.viewport.makeFollowPuckViewportState(),
                         mapView.viewport.makeImmediateViewportTransition(),
                     )
+                }
 
-                }
-                mapView.mapboxMap.subscribeMapIdle {
-                    val cameraOptions = mapView.mapboxMap.cameraState.toCameraOptions()
-                    currentBounds = mapView.mapboxMap.coordinateBoundsForCamera(cameraOptions)
-                }
             }
             MapEffect(recenterTrigger) { mapView ->
-                if (recenterTrigger > 0 && hasLocationPermission){
+                if (recenterTrigger > 0 && hasLocationPermission) {
                     mapView.viewport.transitionTo(
                         mapView.viewport.makeFollowPuckViewportState(),
                         mapView.viewport.makeDefaultViewportTransition()
                     )
                 }
             }
-            MapEffect(searchedLocation) { mapView ->
+            MapEffect(searchedLocation, targetZoom) { mapView ->
                 searchedLocation?.let { targetPoint ->
                     mapView.viewport.idle()
 
-                    mapView.mapboxMap.setCamera(
+                    mapView.mapboxMap.easeTo(
                         CameraOptions.Builder()
                             .center(targetPoint)
-                            .zoom(13.5)
-                            .build()
-
+                            .zoom(targetZoom)
+                            .build(),
+                        mapAnimationOptions {
+                            duration (850)
+                        }
                     )
+                    searchedLocation = null
                 }
             }
 
@@ -424,8 +547,14 @@ fun MapScreen(){
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 48.dp, start = 16.dp, end = 16.dp)
+                .padding(top = 48.dp, start = 24.dp, end = 24.dp)
                 .fillMaxWidth()
+        )
+        {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedTextField(
                 value = searchQuery,
@@ -433,14 +562,14 @@ fun MapScreen(){
                     searchQuery = it
                     showSuggestions = true
                 },
-                placeholder = { Text("Szukaj szczytu lub miejscowości...", fontSize = 14.sp)},
+                placeholder = { Text("Szukaj szczytu lub miejscowości...", fontSize = 13.sp) },
                 singleLine = true,
                 shape = RoundedCornerShape(24.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = Color.White,
                     unfocusedContainerColor = Color.White,
                 ),
-                leadingIcon = {Text("\uD83D\uDD0D", fontSize = 16.sp)},
+                leadingIcon = { Text("\uD83D\uDD0D", fontSize = 14.sp) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = {
@@ -449,34 +578,48 @@ fun MapScreen(){
                             showSuggestions = false
                             focusManager.clearFocus()
                         }) {
-                            Text("✖", fontSize = 14.sp)
+                            Text("✖", fontSize = 13.sp)
                         }
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
             )
 
-            if (showSuggestions && searchSuggestions.isNotEmpty()){
+            FloatingActionButton(
+                onClick = onNavigateToProfile,
+                shape = RoundedCornerShape(50),
+                containerColor = Color.White,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Text("\uD83D\uDC64", fontSize = 17.sp)
+            }
+        }
+            if (showSuggestions && searchSuggestions.isNotEmpty()) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
                     shape = RoundedCornerShape(16.dp)
-                ){
-                    Column(modifier = Modifier.background(Color.White)){
+                ) {
+                    Column(modifier = Modifier.background(Color.White)) {
                         searchSuggestions.forEach { address ->
-                            val placeName = address.getAddressLine(0) ?: address.featureName ?: searchQuery
+                            val placeName =
+                                address.getAddressLine(0) ?: address.featureName ?: searchQuery
                             Text(
                                 text = "$placeName",
                                 fontSize = 14.sp,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(){
+                                    .clickable() {
                                         searchQuery = placeName
                                         showSuggestions = false
                                         searchSuggestions = emptyList()
                                         focusManager.clearFocus()
-                                        searchedLocation = fromLngLat(address.longitude, address.latitude)
+                                        targetZoom = 13.5
+                                        searchedLocation =
+                                            fromLngLat(address.longitude, address.latitude)
                                     }
                                     .padding(horizontal = 16.dp, vertical = 12.dp)
                             )
@@ -486,22 +629,94 @@ fun MapScreen(){
             }
         }
 
-        FloatingActionButton(
-            onClick = {recenterTrigger++},
-            modifier = Modifier
-                .align (Alignment.BottomStart)
-                .padding(32.dp),
-            containerColor = Color.White
-        ) {
-            Text("\uD83C\uDFAF", fontSize = 22.sp)
-    }
-        FloatingActionButton(
-            onClick = {showBottomSheet = true},
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(32.dp)
-        ) {
-            Text("+ Zgłoś")
+        if (isPickingLocation) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(0.dp)
+            ){
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(50))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(MaterialTheme.colorScheme.error, RoundedCornerShape(50))
+                )
+            }
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(24.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Color.White)
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("Ustaw mapę tak, aby pinezka wskazywała zagrożenie", fontSize = 14.sp)
+                    Spacer(modifier = Modifier.padding(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    )
+                    {
+                        OutlinedButton(
+                            onClick = {
+                                isPickingLocation = false
+                                showBottomSheet = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Anuluj")
+                        }
+
+                        Button(
+                            onClick = {
+                                currentCenter?.let { center ->
+                                    customReportLocation = Pair(center.latitude(), center.longitude())
+                                }
+
+                                isPickingLocation = false
+                                showBottomSheet = true
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Zatwierdź punkt")
+                        }
+                    }
+                }
+            }
+        } else {
+            FloatingActionButton(
+                onClick = { recenterTrigger++ },
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(32.dp),
+                containerColor = Color.White
+            ) {
+                Text("\uD83C\uDFAF", fontSize = 22.sp)
+            }
+            FloatingActionButton(
+                onClick = {
+                    customReportLocation = null
+                    draftCategory = null
+                    draftDescription = ""
+                    showBottomSheet = true
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(32.dp)
+            ) {
+                Text("+ Zgłoś")
+            }
+
         }
     }
     if (showBottomSheet){
@@ -511,8 +726,20 @@ fun MapScreen(){
         ) {
             AddReportForm(
                 tokenManager = tokenManager,
+                customLocation = customReportLocation,
+                initialCategory = draftCategory,
+                initialDesciption = draftDescription,
+                onPickLocationOnMap = { savedCat, savedDesc ->
+                    draftCategory = savedCat
+                    draftDescription = savedDesc
+                    showBottomSheet = false
+                    isPickingLocation = true
+                },
                 onFormSubmitted = {
                     showBottomSheet = false
+                    customReportLocation = null
+                    draftCategory = null
+                    draftDescription = ""
                     refreshTrigger++
                 }
             )

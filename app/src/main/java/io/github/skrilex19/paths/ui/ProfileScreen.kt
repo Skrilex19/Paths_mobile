@@ -1,0 +1,225 @@
+package io.github.skrilex19.paths.ui
+
+import android.util.Log.e
+import androidx.compose.material3.TabRow
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.skrilex19.paths.getCategoryIcon
+import io.github.skrilex19.paths.network.ReportResponse
+import io.github.skrilex19.paths.network.RetrofitClient
+import io.github.skrilex19.paths.network.TokenManager
+import io.github.skrilex19.paths.network.UserProfileResponse
+import kotlin.collections.emptyList
+import androidx.compose.foundation.lazy.items
+
+@Composable
+fun ProfileScreen(
+    tokenManager: TokenManager,
+    onBackToMap: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
+    var selectedTab by remember { mutableStateOf(0) }
+    var userProfile by remember {mutableStateOf<UserProfileResponse?>(null)}
+    var myReports by remember { mutableStateOf<List<ReportResponse>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        try {
+            userProfile = reportApi.getCurrentUser()
+            myReports = reportApi.getMyReports()
+        }
+        catch (e: Exception){
+            e("PROFILE", "Błąd pobierania profilu: ${e.message}")
+
+        }
+        finally {
+            isLoading = false
+        }
+
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(top = 48.dp, start = 16.dp, end = 16.dp, bottom = 16.dp )
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Twój Profil",
+                style = MaterialTheme.typography.headlineSmall
+            )
+            OutlinedButton(onClick = onBackToMap) {
+                Text("Wróć do mapy")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        TabRow(selectedTabIndex = selectedTab){
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0},
+                text = { Text("Dane konta")}
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1},
+                text = { Text("Moje zgłoszenia (${myReports.size})")}
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (isLoading){
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center){
+                CircularProgressIndicator()
+            }
+        } else if (selectedTab == 0){
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .background(
+                                    MaterialTheme.colorScheme.primary,
+                                    RoundedCornerShape(50)
+                                )
+                        ) {
+                            Text(
+                                text = userProfile?.nickname?.firstOrNull()?.uppercase() ?: "U",
+                                color = Color.White,
+                                fontSize = 28.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = userProfile?.nickname ?: "Nieznany użytkownik",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = userProfile?.email ?: "Brak adresu e-mail",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = "Rola w systemie: ${userProfile?.role ?: "USER"}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Liczba wysłanych zgłoszeń: ${myReports.size}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onLogout,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Wyloguj się")
+                }
+            }
+        }
+        else{
+            if (myReports.isEmpty()){
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center){
+                    Text("Nie dodano jeszcze żadnych zgłoszeń.")
+                }
+            }
+            else{
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(myReports){ report ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = getCategoryIcon(report.categoryName),
+                                    fontSize = 28.sp
+                                )
+                                Spacer(modifier = Modifier.width(16.dp))
+                                Column {
+                                    Text(
+                                        text = report.categoryName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = report.description,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                            }
+                        }
+
+                    }
+                }
+            }
+        }
+    }
+}

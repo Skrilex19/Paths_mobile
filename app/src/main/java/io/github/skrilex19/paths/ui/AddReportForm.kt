@@ -39,6 +39,8 @@ import androidx.compose.material3.Text
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import android.annotation.SuppressLint
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.focus.focusModifier
 import io.github.skrilex19.paths.getCategoryIcon
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
@@ -48,23 +50,23 @@ import io.github.skrilex19.paths.local.scheduleSyncWork
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
+fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Double>? = null, initialCategory: CategoryResponse? = null, initialDesciption: String = "", onPickLocationOnMap: (CategoryResponse?, String) -> Unit, onFormSubmitted: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
     val reportDao = remember { io.github.skrilex19.paths.local.AppDataBase.getDatabase(context).reportDao()}
     var categories by remember { mutableStateOf<List<CategoryResponse>>(emptyList()) }
-    var selectedCategory by remember { mutableStateOf<CategoryResponse?>(null) }
+    var selectedCategory by remember { mutableStateOf<CategoryResponse?>(initialCategory) }
     var expandedDropdown by remember { mutableStateOf(false) }
 
-    var description by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf(initialDesciption) }
     var isLoading by remember { mutableStateOf(true) }
 
     val fusedLocationClient = remember { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)}
 
-    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var isLocationLoading by remember { mutableStateOf(true) }
+    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(customLocation) }
+    var isLocationLoading by remember { mutableStateOf(customLocation == null) }
     LaunchedEffect(Unit) {
         try {
             val remoteCategories = reportApi.getCategories()
@@ -78,22 +80,23 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
             categories = localCategories.map { CategoryResponse(it.id, it.name, it.description) }
             isLoading = false
         }
-
-        try {
-            fusedLocationClient.getCurrentLocation(
-                Priority.PRIORITY_HIGH_ACCURACY,
-                null
-            ).addOnSuccessListener {location ->
-                if (location != null){
-                    userLocation = Pair(location.latitude, location.longitude)
+        if (customLocation == null){
+            try {
+                fusedLocationClient.getCurrentLocation(
+                    Priority.PRIORITY_HIGH_ACCURACY,
+                    null
+                ).addOnSuccessListener {location ->
+                    if (location != null){
+                        userLocation = Pair(location.latitude, location.longitude)
+                    }
+                    isLocationLoading = false
+                }.addOnFailureListener {
+                    isLocationLoading = false
                 }
+            } catch (e: SecurityException) {
                 isLocationLoading = false
-            }.addOnFailureListener {
-                isLocationLoading = false
-            }
-        } catch (e: SecurityException){
-            isLocationLoading = false
-        }
+
+            }}
     }
 
     Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
@@ -154,6 +157,16 @@ fun AddReportForm (tokenManager: TokenManager, onFormSubmitted: () -> Unit) {
             else{
                 Text("Nie udało się ustalić pozycji GPS", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = { onPickLocationOnMap(selectedCategory,description)},
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (customLocation != null) "Zmień wybrany punkt na mapie" else "Wybierz inne miejsce na mapie")
+            }
+
+
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(

@@ -29,6 +29,12 @@ data class ReportResponse(
     val authorNickname: String,
     val radius: Int
 )
+
+data class UserProfileResponse(
+    val email: String,
+    val nickname: String,
+    val role: String
+)
 interface ReportApi {
     @GET("api/reports/categories")
     suspend fun getCategories(): List <CategoryResponse>
@@ -47,4 +53,13 @@ interface ReportApi {
 
     @GET("api/reports/bbox")
     suspend fun getReportsInBoundingBox(@Query("minLon") minLon: Double, @Query("minLat") minLat: Double, @Query("maxLon") maxLon: Double, @Query("maxLat") maxLat: Double): List<ReportResponse>
+
+    @POST("api/auth/refresh")
+    suspend fun refreshToken(): LoginResponse
+
+    @GET("api/reports/my")
+    suspend fun getMyReports(): List<ReportResponse>
+
+    @POST("api/auth/me")
+    suspend fun getCurrentUser(): UserProfileResponse
 }
