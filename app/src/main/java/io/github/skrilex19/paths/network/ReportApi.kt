@@ -4,6 +4,9 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Query
+import retrofit2.http.DELETE
+import retrofit2.http.PUT
+import retrofit2.http.Path
 
 data class CategoryResponse(
     val id: Long,
@@ -27,7 +30,9 @@ data class ReportResponse(
     val lat: Double,
     val categoryName: String,
     val authorNickname: String,
-    val radius: Int
+    val radius: Int,
+    val confirmations: Int = 0,
+    val denials: Int = 0
 )
 
 data class UserProfileResponse(
@@ -47,8 +52,10 @@ interface ReportApi {
 
     @POST("api/reports/{id}/vote")
     suspend fun voteReport(
-        @retrofit2.http.Path("id") reportId: Long,
-        @retrofit2.http.Query("isConfirmed") isConfirmed: Boolean,
+        @Path("id") reportId: Long,
+        @Query("isConfirmed") isConfirmed: Boolean,
+        @Query("lon") lon: Double,
+        @Query("lat") lat: Double
         ): Map<String, String>
 
     @GET("api/reports/bbox")
@@ -62,4 +69,13 @@ interface ReportApi {
 
     @POST("api/auth/me")
     suspend fun getCurrentUser(): UserProfileResponse
+
+    @DELETE("api/reports/{id}")
+    suspend fun deleteReport (@Path("id") reportId: Long): Map<String, String>
+
+    @PUT("api/reports/{id}")
+    suspend fun updateReport(
+        @Path("id") reportId: Long,
+        @Body body: Map<String, String>
+    ): Map<String, String>
 }

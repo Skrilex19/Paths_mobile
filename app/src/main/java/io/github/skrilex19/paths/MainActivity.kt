@@ -270,6 +270,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var currentCenter by remember { mutableStateOf<Point?>(null) }
 
     val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
+    var expiredReportIds by remember {mutableStateOf<Set<Long>>(emptySet())}
     var reports by remember { mutableStateOf<List<ReportResponse>>(emptyList()) }
     var refreshTrigger by remember { mutableStateOf(0) }
     var recenterTrigger by remember { mutableStateOf(0) }
@@ -292,6 +293,9 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var customReportLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedReportForDetails by remember { mutableStateOf<ReportResponse?>(null) }
+    var showFullReportDetials by remember { mutableStateOf(false) }
+    var currentUserNickname by remember {mutableStateOf<String?>(null)}
+
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
 
@@ -319,6 +323,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         try {
             val refreshed = reportApi.refreshToken()
             tokenManager.saveToken(refreshed.token)
+            currentUserNickname = reportApi.getCurrentUser().nickname
             d("MAP_ALERTS", "Odświeżono token JWT na kolejne 7 dni")
         } catch (e: retrofit2.HttpException){
             if (e.code() == 401 || e.code() == 403){
@@ -349,6 +354,11 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     maxLat = bounds.northeast.latitude(),
                 )
                 reports = (reports + remoteReports).associateBy {it.id}.values.toList()
+                val remoteIds = remoteReports.map {it.id}.toSet()
+                val disappearedInBounds = reports.filter { r->
+                    r.lon >= bounds.southwest.longitude() && r.lon <= bounds.northeast.longitude() && r.lat >= bounds.southwest.latitude() && r.lat <= bounds.northeast.latitude() && r.id !in remoteIds
+                }.map { it.id }
+                expiredReportIds = (expiredReportIds + disappearedInBounds) - remoteIds
                 d("MAP_ALERTS", "Pobrano z BBOX (ONLINE) raportów: ${reports.size}")
 
                 val localEntitles = remoteReports.map { report ->
@@ -425,7 +435,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 }
             }
 
-            val clusters = clusterReports(reports, currentBounds, currentZoom)
+            val clusters = clusterReports(reports.filter {it.id !in expiredReportIds }, currentBounds, currentZoom)
             reports.forEach { report ->
                 val cluster = clusters.find {it.reports.first().id == report.id}
                 key(report.id) {
@@ -477,8 +487,14 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                                     activeCluster.lat
                                                 )
                                             } else {
-                                                selectedReportForDetails =
-                                                    activeCluster.reports.first()
+                                                val clickedReport = activeCluster.reports.first()
+                                                if (selectedReportForDetails?.id == clickedReport.id){
+                                                    showFullReportDetials = true
+                                                }
+                                                else{
+                                                    selectedReportForDetails = clickedReport
+                                                    showFullReportDetials = false
+                                                }
                                             }
                                         }
                                 )
@@ -693,7 +709,60 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     }
                 }
             }
-        } else {
+        } else if (selectedReportForDetails != null){
+            val selected = selectedReportForDetails!!
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(24.dp)
+                    .fillMaxWidth()
+                    .clickable{ showFullReportDetials = true},
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .background(Color.White)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ){
+                    Text(
+                        text = getCategoryIcon(selected.categoryName),
+                        fontSize = 26.sp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = selected.categoryName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = if (selected.description.isNotBlank()) selected.description
+                            else "Kliknij, aby zobaczyć szczegóły",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1
+                        )
+                    }
+                    Button(
+                        onClick = { showFullReportDetials = true }
+                    ) {
+                        Text("Szczegóły", fontSize = 12.sp)
+                    }
+                    IconButton(
+                        onClick = {
+                            selectedReportForDetails = null
+                            showFullReportDetials = false
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Text("✖", fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+        else {
             FloatingActionButton(
                 onClick = { recenterTrigger++ },
                 modifier = Modifier
@@ -745,15 +814,16 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
             )
         }
     }
-    if (selectedReportForDetails != null){
+    if (selectedReportForDetails != null && showFullReportDetials){
         ModalBottomSheet(
-            onDismissRequest = { selectedReportForDetails = null},
-            scrimColor = Transparent
+            onDismissRequest = { showFullReportDetials = false}
         ) {
             ReportDetailsSheet(
                 report = selectedReportForDetails!!,
                 tokenManager = tokenManager,
+                currentUserNickname = currentUserNickname,
                 onVoteFinished = {
+                    showFullReportDetials = false
                     selectedReportForDetails = null
                     refreshTrigger++
                 }
