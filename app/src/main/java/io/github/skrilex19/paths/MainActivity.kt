@@ -70,6 +70,7 @@ import com.mapbox.maps.extension.compose.annotation.generated.PolygonAnnotation
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.animation.flyTo
+import com.mapbox.maps.plugin.annotation.generated.PolygonAnnotation
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
@@ -295,6 +296,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var selectedReportForDetails by remember { mutableStateOf<ReportResponse?>(null) }
     var showFullReportDetials by remember { mutableStateOf(false) }
     var currentUserNickname by remember {mutableStateOf<String?>(null)}
+    var draftImageBase64 by remember {mutableStateOf<String?>(null)}
 
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
@@ -353,27 +355,36 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     maxLon = bounds.northeast.longitude(),
                     maxLat = bounds.northeast.latitude(),
                 )
-                reports = (reports + remoteReports).associateBy {it.id}.values.toList()
-                val remoteIds = remoteReports.map {it.id}.toSet()
-                val disappearedInBounds = reports.filter { r->
-                    r.lon >= bounds.southwest.longitude() && r.lon <= bounds.northeast.longitude() && r.lat >= bounds.southwest.latitude() && r.lat <= bounds.northeast.latitude() && r.id !in remoteIds
+                val mergedReports = (reports + remoteReports).associateBy { it.id }.values.toList()
+                val remoteIds = remoteReports.map { it.id }.toSet()
+                val disappearedInBounds = mergedReports.filter { r ->
+                    r.lon >= bounds.southwest.longitude() && r.lon <= bounds.northeast.longitude() &&
+                    r.lat >= bounds.southwest.latitude() && r.lat <= bounds.northeast.latitude() &&
+                    r.id !in remoteIds
                 }.map { it.id }
-                expiredReportIds = (expiredReportIds + disappearedInBounds) - remoteIds
-                d("MAP_ALERTS", "Pobrano z BBOX (ONLINE) raportów: ${reports.size}")
+                val newExpiredIds = (expiredReportIds + disappearedInBounds) - remoteIds
 
-                val localEntitles = remoteReports.map { report ->
-                    LocalReport(
-                        id = report.id,
-                        description = report.description,
-                        imageUrl = report.imageUrl,
-                        lon = report.lon,
-                        lat = report.lat,
-                        categoryName = report.categoryName,
-                        authorNickname = report.authorNickname,
-                        radius = report.radius
-                    )
+                if (mergedReports != reports || newExpiredIds != expiredReportIds){
+                    reports = mergedReports
+                    expiredReportIds = newExpiredIds
+                    d("MAP_ALERTS", "Zaktualizowano raporty z BBOX (ONLINE): ${reports.size}")
+
+                    val localEntitles = remoteReports.map { report ->
+                        LocalReport(
+                            id = report.id,
+                            description = report.description,
+                            imageUrl = report.imageUrl,
+                            lon = report.lon,
+                            lat = report.lat,
+                            categoryName = report.categoryName,
+                            authorNickname = report.authorNickname,
+                            radius = report.radius
+                        )
+                    }
+                    reportDao.insertReports(localEntitles)
                 }
-                reportDao.insertReports(localEntitles)
+
+
             } catch (e: Exception) {
                 e("MAP_ALERTS", "Błąd pobieranie raportów: ${e.message} -> Wczytuje z SQLite")
 
@@ -424,18 +435,22 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         ) {
 
             selectedReportForDetails?.let { selected ->
-                if (selected.radius > 0) {
+                if (selected.radius > 0){
                     val (fillHex, borderHex) = getCategoryColors(selected.categoryName)
+                    val circlePoints = remember(selected.id, selected.lon, selected.lat, selected.radius){
+                        createCirclePolygon(selected.lon, selected.lat, selected.radius)
+                    }
                     PolygonAnnotation(
-                        points = createCirclePolygon(selected.lon, selected.lat, selected.radius),
+                        points = circlePoints,
                         fillColorInt = parseColor(borderHex),
                         fillOpacity = 0.25,
                         fillOutlineColorInt = parseColor(borderHex)
                     )
                 }
             }
-
-            val clusters = clusterReports(reports.filter {it.id !in expiredReportIds }, currentBounds, currentZoom)
+            val clusters = remember(reports, expiredReportIds, currentBounds, currentZoom){
+                clusterReports(reports.filter {it.id !in expiredReportIds}, currentBounds, currentZoom)
+            }
             reports.forEach { report ->
                 val cluster = clusters.find {it.reports.first().id == report.id}
                 key(report.id) {
@@ -516,10 +531,20 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
             MapEffect(Unit) { mapView ->
                 mapView.mapboxMap.loadStyle("mapbox://styles/skrilex/cmumom74t003901r1ebi487pf")
                 mapView.mapboxMap.subscribeMapIdle {
-                    val cameraOptions = mapView.mapboxMap.cameraState.toCameraOptions()
-                    currentCenter = mapView.mapboxMap.cameraState.center
-                    currentZoom = mapView.mapboxMap.cameraState.zoom
-                    currentBounds = mapView.mapboxMap.coordinateBoundsForCamera(cameraOptions)
+                    val cameraState = mapView.mapboxMap.cameraState
+                    val newCenter = cameraState.center
+                    val newZoom = cameraState.zoom
+
+                    val centerMoved = currentCenter == null ||
+                            abs(newCenter.latitude() - currentCenter!!.latitude()) > 0.0003 ||
+                            abs(newCenter.longitude() - currentCenter!!.longitude()) > 0.0003
+                    val zoomChanged = abs(newZoom - currentZoom) > 0.05
+
+                    if (centerMoved || zoomChanged || currentBounds == null){
+                        currentCenter = newCenter
+                        currentZoom = newZoom
+                        currentBounds = mapView.mapboxMap.coordinateBoundsForCamera(cameraState.toCameraOptions())
+                    }
                 }
             }
             MapEffect(hasLocationPermission){ mapView ->
@@ -776,6 +801,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 onClick = {
                     customReportLocation = null
                     draftCategory = null
+                    draftImageBase64 = null
                     draftDescription = ""
                     showBottomSheet = true
                 },
@@ -798,9 +824,11 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 customLocation = customReportLocation,
                 initialCategory = draftCategory,
                 initialDesciption = draftDescription,
-                onPickLocationOnMap = { savedCat, savedDesc ->
+                initialImageBase64 = draftImageBase64,
+                onPickLocationOnMap = { savedCat, savedDesc, savedImg ->
                     draftCategory = savedCat
                     draftDescription = savedDesc
+                    draftImageBase64 = savedImg
                     showBottomSheet = false
                     isPickingLocation = true
                 },
@@ -809,6 +837,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     customReportLocation = null
                     draftCategory = null
                     draftDescription = ""
+                    draftImageBase64 = null
                     refreshTrigger++
                 }
             )

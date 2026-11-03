@@ -3,6 +3,7 @@ package io.github.skrilex19.paths.ui
 import android.R
 import androidx.compose.ui.graphics.Color
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.launch
@@ -100,6 +104,22 @@ fun ReportDetailsSheet(
             Text(text = "Opis zagrożenia:", style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = report.description, style = MaterialTheme.typography.bodyLarge)
+
+            if (!report.imageUrl.isNullOrBlank()) {
+                val bitmap = remember (report.imageUrl) { base64ToBitmap(report.imageUrl) }
+                if (bitmap != null){
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Zdjęcie zagrożenia",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(24.dp))
             Divider()

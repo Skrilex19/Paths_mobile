@@ -39,18 +39,33 @@ import androidx.compose.material3.Text
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusModifier
+import androidx.compose.ui.layout.ContentScale
 import io.github.skrilex19.paths.getCategoryIcon
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
 import io.github.skrilex19.paths.local.scheduleSyncWork
+import java.io.ByteArrayOutputStream
+import androidx.compose.ui.graphics.asImageBitmap
 
 
 @SuppressLint("MissingPermission")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Double>? = null, initialCategory: CategoryResponse? = null, initialDesciption: String = "", onPickLocationOnMap: (CategoryResponse?, String) -> Unit, onFormSubmitted: () -> Unit) {
+fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Double>? = null, initialCategory: CategoryResponse? = null, initialDesciption: String = "", initialImageBase64: String? = null, onPickLocationOnMap: (CategoryResponse?, String, String?) -> Unit, onFormSubmitted: () -> Unit) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -67,6 +82,33 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
 
     var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(customLocation) }
     var isLocationLoading by remember { mutableStateOf(customLocation == null) }
+
+    var imageBase64 by remember {mutableStateOf<String?>(initialImageBase64)}
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            imageBase64 = bitmapToBase64(bitmap)
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if ( uri != null){
+            try {
+                context.contentResolver.openInputStream(uri)?.use {inputStream ->
+                    val bitmap = BitmapFactory.decodeStream(inputStream)
+                    if (bitmap != null){
+                        imageBase64 = bitmapToBase64(bitmap)
+                    }
+                }
+            } catch (e: Exception){
+                Toast.makeText(context, "Nie udało się wczytać zdjęcia", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     LaunchedEffect(Unit) {
         try {
             val remoteCategories = reportApi.getCategories()
@@ -144,6 +186,48 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                 minLines = 3
             )
 
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {cameraLauncher.launch(null)},
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Zrób zdjęcie")
+                }
+                OutlinedButton(
+                    onClick = {galleryLauncher.launch("image/*")},
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Z galerii")
+                }
+            }
+
+            imageBase64?.let { encoded ->
+                val previewBitmap = remember(encoded) { base64ToBitmap(encoded)}
+                if (previewBitmap != null){
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Image(
+                        bitmap = previewBitmap.asImageBitmap(),
+                        contentDescription = "Podgląd zdjęcia",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentScale = ContentScale.Crop
+                        )
+                    OutlinedButton(
+                        onClick = { imageBase64 = null},
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Usuń zdjęcie")
+                    }
+
+                }
+            }
 
 
             if(isLocationLoading) {
@@ -160,7 +244,7 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
             Spacer(modifier = Modifier.height(8.dp))
 
             OutlinedButton(
-                onClick = { onPickLocationOnMap(selectedCategory,description)},
+                onClick = { onPickLocationOnMap(selectedCategory,description, imageBase64)},
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (customLocation != null) "Zmień wybrany punkt na mapie" else "Wybierz inne miejsce na mapie")
@@ -183,7 +267,7 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                         try {
                             val request = ReportRequest(
                                 description = description,
-                                imageUrl = null,
+                                imageUrl = imageBase64,
                                 lon = userLocation!!.second,
                                 lat = userLocation!!.first,
                                 categoryId = selectedCategory!!.id
@@ -199,7 +283,7 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                             val offlineReportRequest = LocalReport(
                                 id = -System.currentTimeMillis(),
                                 description = description,
-                                imageUrl = null,
+                                imageUrl = imageBase64,
                                 lon = userLocation!!.second,
                                 lat = userLocation!!.first,
                                 categoryName = selectedCategory!!.name,
@@ -226,5 +310,30 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                 Text("Wyślij zgłoszenie")
             }
         }
+    }
+}
+fun bitmapToBase64(bitmap: Bitmap): String {
+    val maxDimension = 600
+    val ratio = minOf(
+        maxDimension.toFloat() / bitmap.width,
+        maxDimension.toFloat() /bitmap.height,
+        1.0f
+    )
+    val width = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+    val height = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+    val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+
+    val outputStream = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 65, outputStream)
+    val bytes = outputStream.toByteArray()
+    return Base64.encodeToString(bytes, Base64.NO_WRAP)
+}
+
+fun base64ToBitmap(base64Str: String): Bitmap?{
+    return try {
+        val decodedBytes = Base64.decode(base64Str, Base64.DEFAULT)
+        BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size)
+    } catch (e: Exception){
+        null
     }
 }
