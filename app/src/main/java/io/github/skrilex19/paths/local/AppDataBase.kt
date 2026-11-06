@@ -55,6 +55,9 @@ interface ReportDao{
 
     @Query("DELETE FROM local_reports WHERE id = :reportId")
     suspend fun deleteReportById(reportId: Long)
+
+    @Query("SELECT * FROM local_reports")
+    suspend fun getAllReports(): List<LocalReport>
 }
 
 @Database(entities = [LocalReport::class, LocalCategory::class], version = 2, exportSchema = false)
