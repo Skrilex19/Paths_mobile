@@ -4,11 +4,14 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Color.parseColor
 import android.location.Geocoder
+import android.content.Intent
+import android.os.Build
 import com.mapbox.geojson.Point
 import android.os.Bundle
 import android.service.autofill.OnClickAction
 import android.util.Log.d
 import android.util.Log.e
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -44,15 +47,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Color.Companion.Transparent
 import androidx.compose.ui.platform.LocalFocusManager
@@ -70,7 +76,6 @@ import com.mapbox.maps.extension.compose.annotation.generated.PolygonAnnotation
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.animation.flyTo
-import com.mapbox.maps.plugin.annotation.generated.PolygonAnnotation
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
@@ -79,6 +84,7 @@ import com.mapbox.maps.viewannotation.viewAnnotationOptions
 import io.github.skrilex19.paths.local.AppDataBase
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
+import io.github.skrilex19.paths.local.HazardMonitorService
 import io.github.skrilex19.paths.local.scheduleSyncWork
 import io.github.skrilex19.paths.network.CategoryResponse
 import io.github.skrilex19.paths.network.ReportResponse
@@ -91,10 +97,13 @@ import io.github.skrilex19.paths.ui.ReportDetailsSheet
 import io.github.skrilex19.paths.ui.ProfileScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.lang.Math.toRadians
 import java.util.Locale
 import kotlin.math.*
+
+
 
 
 enum class AppScreen{
@@ -211,9 +220,20 @@ fun getCategoryColors(categoryName: String): Pair<String, String> {
 }
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val promptId = intent.getLongExtra("PROMPT_REPORT_ID", -1L)
+        if (promptId > 0) {
+            HazardMonitorService.nearbyReportIdForPrompt.value = promptId
+        }
+    }
+    override fun onCreate(savedInsanceState: Bundle?){
+        super.onCreate(savedInsanceState)
 
+        val initialPromptId = intent?.getLongExtra("PROMPT_REPORT_ID", -1L) ?: -1L
+        if (initialPromptId > 0){
+            HazardMonitorService.nearbyReportIdForPrompt.value = initialPromptId
+        }
         val tokenManager = TokenManager(this)
 
         setContent {
@@ -297,7 +317,11 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var showFullReportDetials by remember { mutableStateOf(false) }
     var currentUserNickname by remember {mutableStateOf<String?>(null)}
     var draftImageBase64 by remember {mutableStateOf<String?>(null)}
-
+    val promptReportId by HazardMonitorService.nearbyReportIdForPrompt.collectAsState()
+    val lastUserGps by HazardMonitorService.lastKnownUserGps.collectAsState()
+    val reportToPrompt = reports.find {
+        it.id == promptReportId && it.authorNickname != currentUserNickname && it.id !in expiredReportIds
+    }
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
 
@@ -310,17 +334,37 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         )
     }
     var permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted: Boolean ->
-        hasLocationPermission = isGranted
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { permissions ->
+        val locGranted =  permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (locGranted){
+            hasLocationPermission = true
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, HazardMonitorService::class.java)
+            )
+        }
     }
     LaunchedEffect(Unit) {
         if (!tokenManager.isTokenValid()){
             onSessionExpired()
             return@LaunchedEffect
         }
+        val permsToRequest = mutableListOf<String>()
         if (!hasLocationPermission) {
-            permissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            permsToRequest.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED){
+            permsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (permsToRequest.isNotEmpty()){
+            permissionLauncher.launch(permsToRequest.toTypedArray())
+        }
+        if (hasLocationPermission){
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, HazardMonitorService::class.java)
+            )
         }
         try {
             val refreshed = reportApi.refreshToken()
@@ -734,7 +778,140 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     }
                 }
             }
-        } else if (selectedReportForDetails != null){
+        }
+        else if (reportToPrompt != null){
+            Card(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(24.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(Color.White)
+                        .padding(16.dp)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = getCategoryIcon(reportToPrompt.categoryName),
+                                fontSize = 24.sp
+                            )
+
+                            Column {
+                                Text(
+                                    text = "W pobliżu: ${reportToPrompt.categoryName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Czy to utrudnienie nadal występuje?",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { HazardMonitorService.dismissPrompt() },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Text("✖", fontSize = 14.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val gps = lastUserGps
+                                if (gps == null) {
+                                    Toast.makeText(context, "Brak sygnału GPS", Toast.LENGTH_SHORT)
+                                        .show()
+                                    return@Button
+                                }
+                                coroutineScope.launch {
+                                    try {
+                                        val res = reportApi.voteReport(
+                                            reportId = reportToPrompt.id,
+                                            isConfirmed = true,
+                                            lon = gps.second,
+                                            lat = gps.first
+                                        )
+                                        Toast.makeText(
+                                            context, res["message"] ?: "Potwierdzono!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        HazardMonitorService.dismissPrompt()
+                                        refreshTrigger++
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "Błąd ${e.message}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                        ) {
+                            Text("Potwierdzam")
+                        }
+
+                        Button(
+                            onClick = {
+                                val gps = lastUserGps
+                                if (gps == null) {
+                                    Toast.makeText(context, "Brak sygnału GPS", Toast.LENGTH_SHORT)
+                                        .show()
+                                    return@Button
+                                }
+                                coroutineScope.launch {
+                                    try {
+                                        val res = reportApi.voteReport(
+                                            reportId = reportToPrompt.id,
+                                            isConfirmed = false,
+                                            lon = gps.second,
+                                            lat = gps.first
+                                        )
+                                        Toast.makeText(
+                                            context, res["message"] ?: "Zanegowano!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        HazardMonitorService.dismissPrompt()
+                                        refreshTrigger++
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "Błąd: ${e.message}",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Text("Zaneguj")
+                        }
+                    }
+                }
+            }
+        }
+        else if (selectedReportForDetails != null){
             val selected = selectedReportForDetails!!
             Card(
                 modifier = Modifier
