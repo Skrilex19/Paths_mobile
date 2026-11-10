@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialogDefaults.containerColor
 import androidx.compose.material3.Button
@@ -36,15 +37,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import io.github.skrilex19.paths.getCategoryIcon
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.launch
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun ReportDetailsSheet(
     report: ReportResponse,
     tokenManager: TokenManager,
     currentUserNickname: String? = null,
+    isAdmin: Boolean = false,
     onVoteFinished: () -> Unit
 ) {
     val context = LocalContext.current
@@ -84,11 +92,12 @@ fun ReportDetailsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                text = report.categoryName,
+                text = "${getCategoryIcon(report.categoryName)} ${report.categoryName}",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.primary
             )
@@ -98,12 +107,21 @@ fun ReportDetailsSheet(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
             )
-
+            if (!report.createdAt.isNullOrBlank()){
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Dodano: ${formatReportTime(report.createdAt)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
 
             Text(text = "Opis zagrożenia:", style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(text = report.description, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = if (report.description.isNotBlank()) report.description else "Brak dodatkowego opisu",
+                style = MaterialTheme.typography.bodyLarge)
 
             if (!report.imageUrl.isNullOrBlank()) {
                 val bitmap = remember (report.imageUrl) { base64ToBitmap(report.imageUrl) }
@@ -250,7 +268,7 @@ fun ReportDetailsSheet(
                                         )
                                     Toast.makeText(
                                         context,
-                                        res["message"] ?: "Zangegowano!",
+                                        res["message"] ?: "Zanegowano!",
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     onVoteFinished()
@@ -271,6 +289,45 @@ fun ReportDetailsSheet(
                     }
                 }
             }
+            if (isAdmin){
+                Spacer(modifier = Modifier.height(16.dp))
+                Divider()
+                Spacer(modifier = Modifier.height(16.dp))
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            try {
+                                reportApi.deleteReport(report.id)
+                                Toast.makeText(context, "Usunięto zgłoszenie (ADMIN)", Toast.LENGTH_SHORT).show()
+                                onVoteFinished()
+                            } catch (e: Exception){
+                                Toast.makeText(context, "Błąd usuwania: ${e.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Usuń zgłoszenie (Moderator ADMIN)")
+                }
+            }
         }
 
+}
+
+fun formatReportTime(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    return try {
+        val clean = raw.substringBefore(".")
+        val created = LocalDateTime.parse(clean)
+        val minutes = Duration.between(created, LocalDateTime.now()).toMinutes().coerceAtLeast(0)
+        when {
+            minutes < 1 -> "Przed chwilą"
+            minutes < 60 -> "$minutes min temu"
+            minutes < 1440 -> "${minutes / 60} godz. temu"
+            else -> created.format(DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm"))
+        }
+    } catch (e: Exception){
+        raw.replace("T", "").take(16)
+    }
 }

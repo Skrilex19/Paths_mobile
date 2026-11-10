@@ -1,5 +1,6 @@
 package io.github.skrilex19.paths.ui
 
+import android.R
 import android.util.Log.e
 import android.widget.Toast
 import androidx.compose.material3.TabRow
@@ -46,6 +47,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.focusModifier
 import androidx.compose.ui.platform.LocalContext
 import io.github.skrilex19.paths.local.AppDataBase
 import kotlinx.coroutines.launch
@@ -67,14 +69,19 @@ fun ProfileScreen(
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
     var reportToEdit by remember { mutableStateOf<ReportResponse?>(null) }
     var editedDescription by remember { mutableStateOf("") }
+    var allAdminReports by remember { mutableStateOf<List<ReportResponse>>(emptyList())}
+    var showAboutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         try {
+            val profile = reportApi.getCurrentUser()
             userProfile = reportApi.getCurrentUser()
             myReports = reportApi.getMyReports()
+            if (profile.role == "ADMIN"){
+                allAdminReports = reportApi.getAllReportsForAdmin()
+            }
         } catch (e: Exception) {
             e("PROFILE", "Błąd pobierania profilu: ${e.message}")
-
         } finally {
             isLoading = false
         }
@@ -90,10 +97,16 @@ fun ProfileScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Twój Profil",
-                style = MaterialTheme.typography.headlineSmall
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PathsAppLogo(size = 36.dp)
+                Text(
+                    text = "Twój Profil",
+                    style = MaterialTheme.typography.headlineSmall
+                )
+            }
             OutlinedButton(onClick = onBackToMap) {
                 Text("Wróć do mapy")
             }
@@ -112,6 +125,13 @@ fun ProfileScreen(
                 onClick = { selectedTab = 1 },
                 text = { Text("Moje zgłoszenia (${myReports.size})") }
             )
+            if (userProfile?.role == "ADMIN"){
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text("Admin (${allAdminReports.size})")}
+                )
+            }
         }
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -177,25 +197,38 @@ fun ProfileScreen(
                     }
                 }
 
-                Button(
-                    onClick = onLogout,
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Wyloguj się")
+                    OutlinedButton(
+                        onClick = { showAboutDialog = true},
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("O aplikacji (Wersja 1.0)")
+                    }
+                    Button(
+                        onClick = onLogout,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Wyloguj się")
+                    }
                 }
             }
         } else {
-            if (myReports.isEmpty()) {
+            val displayedReports = if (selectedTab == 2) allAdminReports else myReports
+            if (displayedReports.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Nie dodano jeszcze żadnych zgłoszeń.")
+                    Text("Brak zgłoszeń do wyświetlenia")
                 }
-            } else {
+            }
+            else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(myReports) { report ->
+                    items(displayedReports) { report ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
@@ -227,7 +260,7 @@ fun ProfileScreen(
                                         )
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
-                                            text = "Potwierdzenia: ${report.confirmations} | Negacje: ${report.denials}",
+                                            text = "Autor: ${report.authorNickname} | Potwierdzenia: ${report.confirmations} | Negacje: ${report.denials}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.secondary
                                         )
@@ -256,6 +289,7 @@ fun ProfileScreen(
                                                     reportDao.deleteReportById(report.id)
                                                     myReports =
                                                         myReports.filter { it.id != report.id }
+                                                    allAdminReports = allAdminReports.filter { it.id != report.id}
                                                     Toast.makeText(
                                                         context,
                                                         "Usunięto zgłoszenie",
@@ -305,6 +339,9 @@ fun ProfileScreen(
                                     myReports = myReports.map {
                                         if (it.id == target.id) it.copy(description = editedDescription) else it
                                     }
+                                    allAdminReports = allAdminReports.map {
+                                        if (it.id == target.id) it.copy(description = editedDescription) else it
+                                    }
                                     reportToEdit = null
                                     Toast.makeText(
                                         context,
@@ -328,6 +365,35 @@ fun ProfileScreen(
                 dismissButton = {
                     OutlinedButton(onClick = { reportToEdit = null }) {
                         Text("Anuluj")
+                    }
+                }
+            )
+        }
+        if (showAboutDialog){
+            AlertDialog(
+                onDismissRequest = {showAboutDialog = false},
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PathsAppLogo(size = 40.dp)
+                        Text("Paths - Wersja 1.0.0")}
+                    },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Mobilny system zgłaszania i społecznościowej weryfikacji utrudnień na szlakach górskich",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Projekt pracy inżynierskiej", style = MaterialTheme.typography.labelLarge)
+                        Text("Technologie: Kotlin, JetpackCompose, Mapbox SDK 11.2, Room SQLite, Spring Boot 3, PostgreSQL / PostGIS", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {showAboutDialog = false}){
+                        Text("Zamknij")
                     }
                 }
             )

@@ -48,7 +48,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
@@ -141,7 +143,12 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
             }}
     }
 
-    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+    Column(modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState())
+        .padding(16.dp)
+        .padding(bottom = 24.dp)
+    ) {
         Text("Dodaj nowe zgłoszenie", style = MaterialTheme.typography.titleLarge)
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -297,7 +304,7 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
 
                             Toast.makeText(
                                 context,
-                                "Brak sieci! Zapsiano lokalnie (pending_sync)",
+                                "Brak sieci! Zapisano lokalnie (pending_sync)",
                                 Toast.LENGTH_LONG
                             ).show()
                             onFormSubmitted()

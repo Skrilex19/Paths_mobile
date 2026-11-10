@@ -32,7 +32,8 @@ data class ReportResponse(
     val authorNickname: String,
     val radius: Int,
     val confirmations: Int = 0,
-    val denials: Int = 0
+    val denials: Int = 0,
+    val createdAt: String? = null
 )
 
 data class UserProfileResponse(
@@ -66,6 +67,9 @@ interface ReportApi {
 
     @GET("api/reports/my")
     suspend fun getMyReports(): List<ReportResponse>
+
+    @GET("api/reports/all")
+    suspend fun getAllReportsForAdmin(): List<ReportResponse>
 
     @POST("api/auth/me")
     suspend fun getCurrentUser(): UserProfileResponse

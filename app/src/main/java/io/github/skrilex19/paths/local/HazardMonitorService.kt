@@ -22,7 +22,7 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import io.github.skrilex19.paths.MainActivity
-
+import io.github.skrilex19.paths.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +48,7 @@ class HazardMonitorService : Service(){
         val nearbyReportIdForPrompt = MutableStateFlow<Long?>(null)
         val lastKnownUserGps = MutableStateFlow<Pair<Double, Double>?>(null)
 
+        val activeCategoryFilter = MutableStateFlow<Set<String>?>(null)
         fun dismissPrompt(){
             nearbyReportIdForPrompt.value = null
         }
@@ -95,29 +96,34 @@ class HazardMonitorService : Service(){
                 val distanceResult = FloatArray(1)
                 lastKnownUserGps.value = Pair(userLat, userLon)
 
-                for (report in localReports){
-                    Location.distanceBetween(
-                        userLat,
-                        userLon,
-                        report.lat,
-                        report.lon,
-                        distanceResult
-                    )
-                    val distanceMeters = distanceResult[0].toInt()
-                    val alertThreshold = maxOf(500, report.radius)
-                    val promptThreshold = maxOf(150, report.radius)
+                val allowedCategories = activeCategoryFilter.value
+                for (report in localReports) {
+                    if (allowedCategories != null && report.categoryName !in allowedCategories) {
+                        continue
+                    }
+                        Location.distanceBetween(
+                            userLat,
+                            userLon,
+                            report.lat,
+                            report.lon,
+                            distanceResult
+                        )
+                        val distanceMeters = distanceResult[0].toInt()
+                        val alertThreshold = maxOf(500, report.radius)
+                        val promptThreshold = maxOf(150, report.radius)
 
-                    if (report.id !in notifiedReportIds && distanceMeters <= alertThreshold) {
-                        notifiedReportIds.add(report.id)
-                        sendHazardAlertNotification(report, distanceMeters)
-                    }
-                    if (report.id !in promptedRepotIds && distanceMeters <= promptThreshold ){
-                        promptedRepotIds.add(report.id)
-                        serviceScope.launch {
-                            delay(10_000L)
-                            nearbyReportIdForPrompt.value = report.id
+                        if (report.id !in notifiedReportIds && distanceMeters <= alertThreshold) {
+                            notifiedReportIds.add(report.id)
+                            sendHazardAlertNotification(report, distanceMeters)
                         }
-                    }
+                        if (report.id !in promptedRepotIds && distanceMeters <= promptThreshold) {
+                            promptedRepotIds.add(report.id)
+                            serviceScope.launch {
+                                delay(10_000L)
+                                nearbyReportIdForPrompt.value = report.id
+                            }
+                        }
+
                 }
             }
             catch (e: Exception){
@@ -149,7 +155,8 @@ class HazardMonitorService : Service(){
         }
 
     val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
-        .setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setSmallIcon(R.drawable.ic_launcher_foreground)
+        .setColor(0xFF1B4332.toInt())
         .setContentTitle("Zagrożenie na szlaku: ${report.categoryName}!")
         .setContentText(detailsText)
         .setStyle(NotificationCompat.BigTextStyle().bigText(detailsText))
@@ -163,7 +170,8 @@ class HazardMonitorService : Service(){
 
     private fun buildMonitorNotification(): Notification {
         return NotificationCompat.Builder(this, MONITOR_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setColor(0xFF1B4332.toInt())
             .setContentTitle("Paths - czuwanie na szlaku")
             .setContentText("Monitorowanie pobliskich utrudnień w tle jest aktywne")
             .setPriority(NotificationCompat.PRIORITY_LOW)

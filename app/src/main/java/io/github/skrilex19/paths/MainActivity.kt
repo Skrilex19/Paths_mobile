@@ -8,9 +8,9 @@ import android.content.Intent
 import android.os.Build
 import com.mapbox.geojson.Point
 import android.os.Bundle
-import android.service.autofill.OnClickAction
 import android.util.Log.d
 import android.util.Log.e
+import android.view.RoundedCorner
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,22 +45,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Color.Companion.Transparent
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.sp
 import com.mapbox.geojson.Point.fromLngLat
@@ -75,7 +78,6 @@ import com.mapbox.maps.extension.compose.annotation.ViewAnnotation
 import com.mapbox.maps.extension.compose.annotation.generated.PolygonAnnotation
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
 import com.mapbox.maps.plugin.animation.easeTo
-import com.mapbox.maps.plugin.animation.flyTo
 import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
@@ -316,11 +318,18 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var selectedReportForDetails by remember { mutableStateOf<ReportResponse?>(null) }
     var showFullReportDetials by remember { mutableStateOf(false) }
     var currentUserNickname by remember {mutableStateOf<String?>(null)}
+    var currentUserRole  by remember { mutableStateOf("USER") }
     var draftImageBase64 by remember {mutableStateOf<String?>(null)}
+    var mapCategories by remember {mutableStateOf<List<CategoryResponse>>(emptyList())}
+
+    var selectedCategories by remember { mutableStateOf<Set<String>?>(null) }
+    var showFilterDialog by remember {mutableStateOf(false)}
+    var isOfflineMode by remember {mutableStateOf(false)}
+    var pendingSyncCount by remember { mutableStateOf(0) }
     val promptReportId by HazardMonitorService.nearbyReportIdForPrompt.collectAsState()
     val lastUserGps by HazardMonitorService.lastKnownUserGps.collectAsState()
     val reportToPrompt = reports.find {
-        it.id == promptReportId && it.authorNickname != currentUserNickname && it.id !in expiredReportIds
+        it.id == promptReportId && it.authorNickname != currentUserNickname && it.id !in expiredReportIds && (selectedCategories == null || selectedCategories?.contains(it.categoryName) != false)
     }
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
@@ -369,7 +378,9 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         try {
             val refreshed = reportApi.refreshToken()
             tokenManager.saveToken(refreshed.token)
-            currentUserNickname = reportApi.getCurrentUser().nickname
+            val me = reportApi.getCurrentUser()
+            currentUserNickname = me.nickname
+            currentUserRole = me.role
             d("MAP_ALERTS", "Odświeżono token JWT na kolejne 7 dni")
         } catch (e: retrofit2.HttpException){
             if (e.code() == 401 || e.code() == 403){
@@ -382,17 +393,21 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         try {
             scheduleSyncWork(context)
             val remoteCategories = reportApi.getCategories()
+            mapCategories = remoteCategories
             reportDao.insertCategories(
                 remoteCategories.map { LocalCategory(it.id, it.name, it.description) }
             )
         } catch (e: Exception) {
             e("MAP_ALERTS", "Nie udało ssię wstępnie pobrać kategorii: ${e.message}")
+            mapCategories = reportDao.getAllCategories().map { CategoryResponse(it.id, it.name, it.description) }
         }
     }
     LaunchedEffect(refreshTrigger, currentBounds) {
         val bounds = currentBounds
         if (bounds != null) {
             try {
+                isOfflineMode = false
+                pendingSyncCount = reportDao.getPendingReports().size
                 val remoteReports = reportApi.getReportsInBoundingBox(
                     minLon = bounds.southwest.longitude(),
                     minLat = bounds.southwest.latitude(),
@@ -428,8 +443,13 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     reportDao.insertReports(localEntitles)
                 }
 
-
-            } catch (e: Exception) {
+            }
+            catch (e: kotlinx.coroutines.CancellationException){
+                throw e
+            }
+            catch (e: Exception) {
+                isOfflineMode = true
+                pendingSyncCount = reportDao.getPendingReports().size
                 e("MAP_ALERTS", "Błąd pobieranie raportów: ${e.message} -> Wczytuje z SQLite")
 
                 val catchedReports = reportDao.getReportsInBoundingBox(
@@ -492,8 +512,14 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     )
                 }
             }
-            val clusters = remember(reports, expiredReportIds, currentBounds, currentZoom){
-                clusterReports(reports.filter {it.id !in expiredReportIds}, currentBounds, currentZoom)
+            val clusters = remember(reports, expiredReportIds,selectedCategories, currentBounds, currentZoom){
+
+                val filtered = reports.filter {
+                    it.id !in expiredReportIds &&
+                            (selectedCategories == null || selectedCategories?.contains(it.categoryName) != false)
+                }
+
+                clusterReports(filtered, currentBounds, currentZoom)
             }
             reports.forEach { report ->
                 val cluster = clusters.find {it.reports.first().id == report.id}
@@ -636,51 +662,65 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 .fillMaxWidth()
         )
         {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = {
-                    searchQuery = it
-                    showSuggestions = true
-                },
-                placeholder = { Text("Szukaj szczytu lub miejscowości...", fontSize = 13.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(24.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                ),
-                leadingIcon = { Text("\uD83D\uDD0D", fontSize = 14.sp) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = {
-                            searchQuery = ""
-                            searchSuggestions = emptyList()
-                            showSuggestions = false
-                            focusManager.clearFocus()
-                        }) {
-                            Text("✖", fontSize = 13.sp)
-                        }
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-            )
-
-            FloatingActionButton(
-                onClick = onNavigateToProfile,
-                shape = RoundedCornerShape(50),
-                containerColor = Color.White,
-                modifier = Modifier.size(44.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("\uD83D\uDC64", fontSize = 17.sp)
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        showSuggestions = true
+                    },
+                    placeholder = { Text("Szukaj szczytu lub miejscowości...", fontSize = 13.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                    ),
+                    leadingIcon = { Text("\uD83D\uDD0D", fontSize = 14.sp) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = {
+                                searchQuery = ""
+                                searchSuggestions = emptyList()
+                                showSuggestions = false
+                                focusManager.clearFocus()
+                            }) {
+                                Text("✖", fontSize = 13.sp)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                )
+                val isFilterActive = selectedCategories != null
+
+                FloatingActionButton(
+                    onClick = { showFilterDialog = true},
+                    shape = RoundedCornerShape(50),
+                    containerColor = if (isFilterActive) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Text(
+                        text = if (isFilterActive) "\uD83D\uDD0E ${selectedCategories?.size ?: 0}" else "\uD83C\uDF9B\uFE0F",
+                        fontSize = if (isFilterActive) 12.sp else 17.sp,
+                        color = if (isFilterActive) Color.White else Color.Black
+                    )
+                }
+
+                FloatingActionButton(
+                    onClick = onNavigateToProfile,
+                    shape = RoundedCornerShape(50),
+                    containerColor = Color.White,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Text("\uD83D\uDC64", fontSize = 17.sp)
+                }
             }
-        }
             if (showSuggestions && searchSuggestions.isNotEmpty()) {
                 Card(
                     modifier = Modifier
@@ -712,8 +752,35 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     }
                 }
             }
-        }
+            if (isOfflineMode || pendingSyncCount > 0) {
+                Spacer(modifier = Modifier.height(8.dp))
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFEF6C00), RoundedCornerShape(12.dp))
+                        .border(1.dp, Color(0xFFEF6C00), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val statusText = when {
+                        isOfflineMode && pendingSyncCount > 0 ->
+                            "Tryb Offline - $pendingSyncCount zgłoszenie czeka na wysłanie"
+
+                        isOfflineMode ->
+                            "Tryb Offline - wyświetlam zapisane zgłoszenia w pamięci"
+
+                        else ->
+                            "Synchronizacja w tle ($pendingSyncCount w kolejce)"
+                    }
+                    Text(
+                        text = statusText,
+                        fontSize = 12.sp,
+                        color = Color.White
+                    )
+                }
+            }
+        }
         if (isPickingLocation) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -990,6 +1057,71 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
             }
 
         }
+        if (showFilterDialog){
+            AlertDialog(
+                onDismissRequest = { showFilterDialog = false},
+                title = { Text("Filtruj zagrożenia")},
+                text = {
+                    Column {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(onClick = {
+                                selectedCategories = null
+                                HazardMonitorService.activeCategoryFilter.value = null
+                            }) {
+                                Text("Zaznacz wszystkie", fontSize = 12.sp)
+                            }
+                            TextButton(onClick = {
+                                selectedCategories = emptySet()
+                                HazardMonitorService.activeCategoryFilter.value = emptySet()
+                            }) {
+                                Text("Odznacz wszystkie", fontSize = 12.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        mapCategories.forEach { cat ->
+                            val isChecked = selectedCategories == null || selectedCategories?.contains(cat.name) != false
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        val currentSet = selectedCategories
+                                            ?: mapCategories.map {it.name}.toSet()
+                                        val newSet = if (cat.name in currentSet) {
+                                            currentSet - cat.name
+                                        } else {
+                                            currentSet + cat.name
+                                        }
+
+                                        selectedCategories = if (newSet.size == mapCategories.size) null else
+                                            newSet
+                                        HazardMonitorService.activeCategoryFilter.value = selectedCategories
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = null
+                                )
+                                Text(
+                                    text = "${getCategoryIcon(cat.name)} ${cat.name}",
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = { showFilterDialog = false} ) {
+                        Text("Gotowe")
+                    }
+                }
+            )
+        }
     }
     if (showBottomSheet){
         ModalBottomSheet(
@@ -1028,6 +1160,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 report = selectedReportForDetails!!,
                 tokenManager = tokenManager,
                 currentUserNickname = currentUserNickname,
+                isAdmin = (currentUserRole == "ADMIN"),
                 onVoteFinished = {
                     showFullReportDetials = false
                     selectedReportForDetails = null
