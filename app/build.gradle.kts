@@ -70,4 +70,5 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.2.0")
 
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+    implementation("androidx.compose.material:material-icons-extended")
 }

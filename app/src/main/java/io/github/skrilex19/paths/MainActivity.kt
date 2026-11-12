@@ -212,7 +212,7 @@ fun getCategoryColors(categoryName: String): Pair<String, String> {
         "Zalanie / Błoto" -> Pair("#D7CCC8","#5D4037")
         "Zagrożenie lawinowe / Osuwisko" -> Pair("#FFCCBC", "#D84315")
         "Oblodzenie" -> Pair("#B3E5FC", "#0277BD")
-        "śnieg" -> Pair("#E1F5FE", "#0288D1")
+        "Śnieg" -> Pair("#E1F5FE", "#0288D1")
         "Mgła" -> Pair("#CFD8DC", "#455A64")
         "Deszcz" -> Pair("#BBDEFB", "#1565C0")
         "Burza" -> Pair("#E1BEE7", "#6A1B9A")
@@ -417,10 +417,14 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 val mergedReports = (reports + remoteReports).associateBy { it.id }.values.toList()
                 val remoteIds = remoteReports.map { it.id }.toSet()
                 val disappearedInBounds = mergedReports.filter { r ->
+                    r.id > 0 &&
                     r.lon >= bounds.southwest.longitude() && r.lon <= bounds.northeast.longitude() &&
                     r.lat >= bounds.southwest.latitude() && r.lat <= bounds.northeast.latitude() &&
                     r.id !in remoteIds
                 }.map { it.id }
+                disappearedInBounds.forEach { expiredId ->
+                    reportDao.deleteReportById(expiredId)
+                }
                 val newExpiredIds = (expiredReportIds + disappearedInBounds) - remoteIds
 
                 if (mergedReports != reports || newExpiredIds != expiredReportIds){
@@ -491,6 +495,16 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
             }
         } else {
             searchSuggestions = emptyList()
+        }
+    }
+    LaunchedEffect(selectedCategories, expiredReportIds) {
+        selectedReportForDetails?.let { selected ->
+            val isFilteredOut = selectedCategories != null && selected.categoryName !in selectedCategories!!
+            val isExpired = selected.id in expiredReportIds
+            if ( isFilteredOut || isExpired){
+                selectedReportForDetails = null
+                showFullReportDetials = false
+            }
         }
     }
     Box(modifier = Modifier.fillMaxSize()) {
