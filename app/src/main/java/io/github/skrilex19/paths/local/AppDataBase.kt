@@ -23,7 +23,8 @@ data class LocalReport(
     val authorNickname: String,
     val radius: Int,
     val categoryId: Long? = null,
-    @ColumnInfo(name = "pending_sync") val pendingSync: Boolean = false
+    @ColumnInfo(name = "pending_sync") val pendingSync: Boolean = false,
+    val expiresAt: String? = null
 )
 
 @Entity(tableName = "local_categories")
@@ -58,9 +59,12 @@ interface ReportDao{
 
     @Query("SELECT * FROM local_reports")
     suspend fun getAllReports(): List<LocalReport>
+
+    @Query("DELETE FROM local_reports WHERE pending_sync = 0 AND lon BETWEEN :minLon AND :maxLon AND lat BETWEEN :minLat AND :maxLat")
+    suspend fun deleteSyncedReportsInBoundingBox(minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)
 }
 
-@Database(entities = [LocalReport::class, LocalCategory::class], version = 2, exportSchema = false)
+@Database(entities = [LocalReport::class, LocalCategory::class], version = 3, exportSchema = false)
 abstract class AppDataBase : RoomDatabase(){
     abstract fun reportDao(): ReportDao
 

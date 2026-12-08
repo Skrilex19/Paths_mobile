@@ -23,6 +23,8 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import io.github.skrilex19.paths.MainActivity
 import io.github.skrilex19.paths.R
+import io.github.skrilex19.paths.network.RetrofitClient
+import io.github.skrilex19.paths.network.TokenManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +32,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 class HazardMonitorService : Service(){
 
@@ -37,6 +41,7 @@ class HazardMonitorService : Service(){
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var locationCallback: LocationCallback
     private val notifiedReportIds = mutableSetOf<Long>()
+    private var lastServerSyncMillis = 0L
 
     private val promptedRepotIds = mutableSetOf<Long>()
 
@@ -51,6 +56,15 @@ class HazardMonitorService : Service(){
         val activeCategoryFilter = MutableStateFlow<Set<String>?>(null)
         fun dismissPrompt(){
             nearbyReportIdForPrompt.value = null
+        }
+        fun isReportExpired(expiresAt: String?): Boolean {
+            if (expiresAt.isNullOrBlank()) return false
+            return try {
+                val clean = expiresAt.substringBefore(".")
+                LocalDateTime.parse(clean).isBefore(LocalDateTime.now())
+            } catch (_: Exception){
+                false
+            }
         }
     }
 
@@ -92,13 +106,59 @@ class HazardMonitorService : Service(){
         serviceScope.launch {
             try {
                 val reportDao = AppDataBase.getDatabase(applicationContext).reportDao()
-                val localReports = reportDao.getAllReports()
                 val distanceResult = FloatArray(1)
                 lastKnownUserGps.value = Pair(userLat, userLon)
 
+                val nowMillis = System.currentTimeMillis()
+                if (nowMillis - lastServerSyncMillis >= 60_000L){
+                    try {
+                        val tokenManager = TokenManager(applicationContext)
+                        if (tokenManager.isTokenValid()){
+                            val reportApi = RetrofitClient.createReportApi(tokenManager)
+                            val freshNearby = reportApi.getNearbyReports(
+                                lon = userLon,
+                                lat = userLat,
+                                radius = 2000.0
+                            )
+                            val freshIds = freshNearby.map { it.id }.toSet()
+
+                            val extistingLocal = reportDao.getAllReports()
+                            for (local in  extistingLocal){
+                                if (!local.pendingSync){
+                                    Location.distanceBetween(userLat, userLon, local.lat, local.lon, distanceResult)
+                                    if (distanceResult[0] <= 2000f && local.id !in freshIds){
+                                        reportDao.deleteReportById(local.id)
+                                    }
+                                }
+                            }
+                            val freshEntities = freshNearby.map { r ->
+                                LocalReport(
+                                    id = r.id,
+                                    description = r.description,
+                                    imageUrl = r.imageUrl,
+                                    lon = r.lon,
+                                    lat = r.lat,
+                                    categoryName = r.categoryName,
+                                    authorNickname = r.authorNickname,
+                                    radius = r.radius,
+                                    expiresAt = r.expiresAt
+                                )
+                            }
+                            reportDao.insertReports(freshEntities)
+                            lastServerSyncMillis = nowMillis
+                        }
+                    } catch (_: Exception){
+
+                    }
+                }
+                val localReports = reportDao.getAllReports()
                 val allowedCategories = activeCategoryFilter.value
                 for (report in localReports) {
-                    if (allowedCategories != null && report.categoryName !in allowedCategories) {
+                    if (isReportExpired(report.expiresAt)) {
+                        reportDao.deleteReportById(report.id)
+                        continue
+                    }
+                    if (allowedCategories != null && report.categoryName !in allowedCategories){
                         continue
                     }
                         Location.distanceBetween(

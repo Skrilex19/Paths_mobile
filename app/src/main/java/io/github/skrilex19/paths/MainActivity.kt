@@ -104,7 +104,14 @@ import kotlinx.coroutines.withContext
 import java.lang.Math.toRadians
 import java.util.Locale
 import kotlin.math.*
-
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 
 
 
@@ -184,6 +191,42 @@ fun createCirclePolygon(centerLon: Double, centerLat: Double, radiusMeters: Int,
         points.add(fromLngLat(lon,lat))
     }
     return listOf(points)
+}
+
+fun getCategoryVectorIcon(categoryName: String): ImageVector{
+    return when (categoryName){
+        "Przeszkoda" -> Icons.Default.Park
+        "Uszkodzona infrastruktura" -> Icons.Default.Build
+        "Prace naprawcze / budowlane" -> Icons.Default.Construction
+        "Dzikie zwierzęta" -> Icons.Default.Pets
+        "Zalanie / Błoto" -> Icons.Default.Water
+        "Zagrożenie lawinowe / Osuwisko" -> Icons.Default.Terrain
+        "Oblodzenie" -> Icons.Default.AcUnit
+        "Śnieg" -> Icons.Default.Grain
+        "Mgła" -> Icons.Default.Dehaze
+        "Deszcz" -> Icons.Default.WaterDrop
+        "Burza" -> Icons.Default.Bolt
+        "MIXED" -> Icons.Default.Layers
+        else -> Icons.Default.Warning
+    }
+}
+@Composable
+fun CategoryIconBadge (categoryName: String, size: Dp = 36.dp){
+    val (_, borderHex) = getCategoryColors(categoryName)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .background(Color(parseColor(borderHex)), CircleShape)
+            .border(1.5.dp, Color.White, CircleShape)
+    ){
+        Icon(
+            imageVector = getCategoryVectorIcon(categoryName),
+            contentDescription = categoryName,
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.56f)
+        )
+    }
 }
 fun getCategoryIcon(categoryName: String): String {
     return when (categoryName) {
@@ -427,24 +470,33 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 }
                 val newExpiredIds = (expiredReportIds + disappearedInBounds) - remoteIds
 
+                reportDao.deleteSyncedReportsInBoundingBox(
+                    minLon = bounds.southwest.longitude(),
+                    minLat = bounds.southwest.latitude(),
+                    maxLon = bounds.northeast.longitude(),
+                    maxLat = bounds.northeast.latitude()
+                )
+                val localEntitles = remoteReports.map { report ->
+                    LocalReport(
+                        id = report.id,
+                        description = report.description,
+                        imageUrl = report.imageUrl,
+                        lon = report.lon,
+                        lat = report.lat,
+                        categoryName = report.categoryName,
+                        authorNickname = report.authorNickname,
+                        radius = report.radius,
+                        expiresAt = report.expiresAt
+                    )
+                }
+                reportDao.insertReports(localEntitles)
+
                 if (mergedReports != reports || newExpiredIds != expiredReportIds){
                     reports = mergedReports
                     expiredReportIds = newExpiredIds
                     d("MAP_ALERTS", "Zaktualizowano raporty z BBOX (ONLINE): ${reports.size}")
 
-                    val localEntitles = remoteReports.map { report ->
-                        LocalReport(
-                            id = report.id,
-                            description = report.description,
-                            imageUrl = report.imageUrl,
-                            lon = report.lon,
-                            lat = report.lat,
-                            categoryName = report.categoryName,
-                            authorNickname = report.authorNickname,
-                            radius = report.radius
-                        )
-                    }
-                    reportDao.insertReports(localEntitles)
+
                 }
 
             }
@@ -461,7 +513,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     minLat = bounds.southwest.latitude(),
                     maxLon = bounds.northeast.longitude(),
                     maxLat = bounds.northeast.latitude()
-                )
+                ).filter { !HazardMonitorService.isReportExpired(it.expiresAt) }
                 val localMapped = catchedReports.map { local ->
                     ReportResponse(
                         id = local.id,
@@ -471,7 +523,8 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         lat = local.lat,
                         categoryName = local.categoryName,
                         authorNickname = local.authorNickname,
-                        radius = local.radius
+                        radius = local.radius,
+                        expiresAt = local.expiresAt
                     )
 
                 }
@@ -556,28 +609,19 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         val activeCluster = currentCluster
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.size(width = 84.dp, height = 42.dp)
+                            modifier = Modifier.size(width = 64.dp, height = 52.dp)
                         )
                         {
                             if (activeCluster != null) {
-                                val icon = getCategoryIcon(activeCluster.categoryName)
                                 val count = activeCluster.reports.size
-                                val (fillHex, borderHex) = getCategoryColors(activeCluster.categoryName)
+                                val (_, borderHex) = getCategoryColors(activeCluster.categoryName)
                                 val isSelected = selectedReportForDetails != null && activeCluster.reports.any { it.id == selectedReportForDetails?.id }
+                                val circeSize = if (isSelected) 44.dp else 38.dp
 
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .background(
-                                            color = if (isSelected) Color(parseColor(fillHex)) else Color.White,
-                                            shape = RoundedCornerShape(50)
-                                        )
-                                        .border(
-                                            width = if (isSelected) 2.5.dp else 1.5.dp,
-                                            color = if (isSelected) Color(parseColor(borderHex)) else MaterialTheme.colorScheme.primary,
-                                            shape = RoundedCornerShape(50)
-                                        )
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .size(width = 54.dp, height = 48.dp)
                                         .clickable {
                                             if (count > 1) {
                                                 targetZoom = maxOf(currentZoom + 2.0, 14.2)
@@ -587,24 +631,52 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                                 )
                                             } else {
                                                 val clickedReport = activeCluster.reports.first()
-                                                if (selectedReportForDetails?.id == clickedReport.id){
+                                                if (selectedReportForDetails?.id == clickedReport.id) {
                                                     showFullReportDetials = true
-                                                }
-                                                else{
+                                                } else {
                                                     selectedReportForDetails = clickedReport
                                                     showFullReportDetials = false
                                                 }
                                             }
                                         }
-                                )
-                                {
-                                    Text(
-                                        text = if (count > 1) "$icon $count" else icon,
-                                        fontSize = 22.sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
+                                )   {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(circeSize)
+                                            .background(Color(parseColor(borderHex)), CircleShape)
+                                            .border(
+                                                width = if (isSelected) 3.dp else 2.dp,
+                                                color = if (isSelected) Color(0xFFFFB703) else Color.White,
+                                                shape = CircleShape
+                                            )
+                                    ){
+                                        Icon(
+                                            imageVector = getCategoryVectorIcon(activeCluster.categoryName),
+                                            contentDescription = activeCluster.categoryName,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(if (isSelected) 24.dp else 20.dp)
+                                        )
+                                    }
+                                    if (count > 1){
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .background(Color(0xFF1B4332), CircleShape)
+                                                .border(1.5.dp, Color.White, CircleShape)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        ){
+                                            Text(
+                                                text = "$count",
+                                                color = Color.White,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
+
                             } else {
                                 Spacer(modifier = Modifier.size(1.dp))
                             }
@@ -694,7 +766,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         focusedContainerColor = Color.White,
                         unfocusedContainerColor = Color.White,
                     ),
-                    leadingIcon = { Text("\uD83D\uDD0D", fontSize = 14.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Szukaj") },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = {
@@ -719,11 +791,22 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     containerColor = if (isFilterActive) MaterialTheme.colorScheme.primary else Color.White,
                     modifier = Modifier.size(44.dp)
                 ) {
-                    Text(
-                        text = if (isFilterActive) "\uD83D\uDD0E ${selectedCategories?.size ?: 0}" else "\uD83C\uDF9B\uFE0F",
-                        fontSize = if (isFilterActive) 12.sp else 17.sp,
-                        color = if (isFilterActive) Color.White else Color.Black
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Filtr",
+                            tint = if (isFilterActive) Color.White else Color.Black,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        if (isFilterActive){
+                            Text(
+                                text = "${selectedCategories?.size ?: 0}",
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(start = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 FloatingActionButton(
@@ -732,7 +815,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     containerColor = Color.White,
                     modifier = Modifier.size(44.dp)
                 ) {
-                    Text("\uD83D\uDC64", fontSize = 17.sp)
+                    Icon(Icons.Default.Person, contentDescription = "Profil", tint = MaterialTheme.colorScheme.primary)
                 }
             }
             if (showSuggestions && searchSuggestions.isNotEmpty()) {
@@ -884,10 +967,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text(
-                                text = getCategoryIcon(reportToPrompt.categoryName),
-                                fontSize = 24.sp
-                            )
+                            CategoryIconBadge(categoryName = reportToPrompt.categoryName, size = 38.dp)
 
                             Column {
                                 Text(
@@ -1010,10 +1090,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ){
-                    Text(
-                        text = getCategoryIcon(selected.categoryName),
-                        fontSize = 26.sp
-                    )
+                    CategoryIconBadge(categoryName = selected.categoryName, size = 40.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = selected.categoryName,
@@ -1053,7 +1130,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     .padding(32.dp),
                 containerColor = Color.White
             ) {
-                Text("\uD83C\uDFAF", fontSize = 22.sp)
+                Icon(Icons.Default.MyLocation, contentDescription = "Moja lokalizacja", tint = MaterialTheme.colorScheme.primary)
             }
             FloatingActionButton(
                 onClick = {
@@ -1120,10 +1197,12 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                     checked = isChecked,
                                     onCheckedChange = null
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                CategoryIconBadge(categoryName = cat.name, size = 28.dp)
                                 Text(
-                                    text = "${getCategoryIcon(cat.name)} ${cat.name}",
+                                    text = cat.name,
                                     fontSize = 14.sp,
-                                    modifier = Modifier.padding(start = 8.dp)
+                                    modifier = Modifier.padding(start = 10.dp)
                                 )
                             }
                         }

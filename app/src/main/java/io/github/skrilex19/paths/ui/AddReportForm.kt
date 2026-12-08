@@ -60,6 +60,7 @@ import io.github.skrilex19.paths.getCategoryIcon
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
 import io.github.skrilex19.paths.local.scheduleSyncWork
+import io.github.skrilex19.paths.CategoryIconBadge
 import java.io.ByteArrayOutputStream
 import androidx.compose.ui.graphics.asImageBitmap
 
@@ -160,9 +161,12 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                 onExpandedChange = { expandedDropdown = !expandedDropdown }
             ) {
                 OutlinedTextField(
-                    value = selectedCategory?.let { "${getCategoryIcon(it.name)} ${it.name}" } ?: "Wybierz kategorie",
+                    value = selectedCategory?.name ?: "Wybierz kategorie",
                     onValueChange = {},
                     readOnly = true,
+                    leadingIcon = selectedCategory?.let { cat->
+                        { CategoryIconBadge(categoryName = cat.name, size = 28.dp)}
+                    },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
                     modifier = Modifier.menuAnchor().fillMaxWidth()
                 )
@@ -173,7 +177,8 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                 ) {
                     categories.forEach { category ->
                         DropdownMenuItem(
-                            text = { Text("${getCategoryIcon(category.name)} ${category.name}") },
+                            leadingIcon = {CategoryIconBadge(categoryName = category.name, size = 28.dp)},
+                            text = { Text(category.name) },
                             onClick = {
                                 selectedCategory = category
                                 expandedDropdown = false

@@ -33,7 +33,8 @@ data class ReportResponse(
     val radius: Int,
     val confirmations: Int = 0,
     val denials: Int = 0,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val expiresAt: String? = null
 )
 
 data class UserProfileResponse(

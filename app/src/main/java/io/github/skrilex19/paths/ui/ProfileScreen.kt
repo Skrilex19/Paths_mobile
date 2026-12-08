@@ -42,6 +42,7 @@ import io.github.skrilex19.paths.network.ReportResponse
 import io.github.skrilex19.paths.network.RetrofitClient
 import io.github.skrilex19.paths.network.TokenManager
 import io.github.skrilex19.paths.network.UserProfileResponse
+import io.github.skrilex19.paths.CategoryIconBadge
 import kotlin.collections.emptyList
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -242,9 +243,9 @@ fun ProfileScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = getCategoryIcon(report.categoryName),
-                                        fontSize = 28.sp
+                                    CategoryIconBadge(
+                                        categoryName = report.categoryName,
+                                        size = 42.dp
                                     )
                                     Spacer(modifier = Modifier.width(16.dp))
                                     Column {
