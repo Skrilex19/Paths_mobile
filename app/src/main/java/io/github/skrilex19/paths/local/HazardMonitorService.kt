@@ -54,6 +54,7 @@ class HazardMonitorService : Service(){
         val lastKnownUserGps = MutableStateFlow<Pair<Double, Double>?>(null)
 
         val activeCategoryFilter = MutableStateFlow<Set<String>?>(null)
+        val currentUserNickname = MutableStateFlow<String?>(null)
         fun dismissPrompt(){
             nearbyReportIdForPrompt.value = null
         }
@@ -176,7 +177,8 @@ class HazardMonitorService : Service(){
                             notifiedReportIds.add(report.id)
                             sendHazardAlertNotification(report, distanceMeters)
                         }
-                        if (report.id !in promptedRepotIds && distanceMeters <= promptThreshold) {
+                        val isOwnReport = currentUserNickname.value != null && report.authorNickname == currentUserNickname.value
+                        if (!isOwnReport && report.id !in promptedRepotIds && distanceMeters <= promptThreshold) {
                             promptedRepotIds.add(report.id)
                             serviceScope.launch {
                                 delay(10_000L)

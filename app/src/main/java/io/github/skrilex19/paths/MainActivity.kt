@@ -112,7 +112,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-
+import com.mapbox.maps.MapView
+import kotlinx.coroutines.Job
 
 
 enum class AppScreen{
@@ -305,6 +306,8 @@ class MainActivity : ComponentActivity() {
                 AppScreen.MAP -> {
                     MapScreen(
                         onSessionExpired = {
+                            HazardMonitorService.dismissPrompt()
+                            HazardMonitorService.currentUserNickname.value = null
                             tokenManager.clearToken()
                             currentScreen = AppScreen.LOGIN
                         },
@@ -319,6 +322,8 @@ class MainActivity : ComponentActivity() {
                         tokenManager = tokenManager,
                         onBackToMap = {currentScreen = AppScreen.MAP},
                         onLogout = {
+                            HazardMonitorService.dismissPrompt()
+                            HazardMonitorService.currentUserNickname.value = null
                             tokenManager.clearToken()
                             currentScreen = AppScreen.LOGIN
                         }
@@ -334,6 +339,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     val context = LocalContext.current
     val tokenManager = remember { TokenManager(context) }
     var currentCenter by remember { mutableStateOf<Point?>(null) }
+    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
 
     val reportApi = remember { RetrofitClient.createReportApi(tokenManager) }
     var expiredReportIds by remember {mutableStateOf<Set<Long>>(emptySet())}
@@ -371,9 +377,14 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
     var pendingSyncCount by remember { mutableStateOf(0) }
     val promptReportId by HazardMonitorService.nearbyReportIdForPrompt.collectAsState()
     val lastUserGps by HazardMonitorService.lastKnownUserGps.collectAsState()
-    val reportToPrompt = reports.find {
-        it.id == promptReportId && it.authorNickname != currentUserNickname && it.id !in expiredReportIds && (selectedCategories == null || selectedCategories?.contains(it.categoryName) != false)
-    }
+    val reportToPrompt = if (currentUserNickname != null){
+        reports.find{
+                it.id == promptReportId &&
+                        it.authorNickname != currentUserNickname &&
+                        it.id !in expiredReportIds &&
+                        (selectedCategories == null || selectedCategories?.contains(it.categoryName) != false)
+            }
+    } else null
 
     val reportDao = remember { AppDataBase.getDatabase(context).reportDao() }
 
@@ -423,6 +434,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
             tokenManager.saveToken(refreshed.token)
             val me = reportApi.getCurrentUser()
             currentUserNickname = me.nickname
+            HazardMonitorService.currentUserNickname.value = me.nickname
             currentUserRole = me.role
             d("MAP_ALERTS", "Odświeżono token JWT na kolejne 7 dni")
         } catch (e: retrofit2.HttpException){
@@ -624,7 +636,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                         .size(width = 54.dp, height = 48.dp)
                                         .clickable {
                                             if (count > 1) {
-                                                targetZoom = maxOf(currentZoom + 2.0, 14.2)
+                                                targetZoom = minOf(currentZoom + 2.5, 14.5)
                                                 searchedLocation = fromLngLat(
                                                     activeCluster.lon,
                                                     activeCluster.lat
@@ -685,8 +697,10 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 }
             }
             MapEffect(Unit) { mapView ->
-                mapView.mapboxMap.loadStyle("mapbox://styles/skrilex/cmumom74t003901r1ebi487pf")
-                mapView.mapboxMap.subscribeMapIdle {
+                mapViewRef = mapView
+                var cameraDebounceJob: Job? = null
+
+                fun syncCameraState(){
                     val cameraState = mapView.mapboxMap.cameraState
                     val newCenter = cameraState.center
                     val newZoom = cameraState.zoom
@@ -700,6 +714,16 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         currentCenter = newCenter
                         currentZoom = newZoom
                         currentBounds = mapView.mapboxMap.coordinateBoundsForCamera(cameraState.toCameraOptions())
+                    }
+                }
+                mapView.mapboxMap.loadStyle("mapbox://styles/skrilex/cmumom74t003901r1ebi487pf"){
+                    syncCameraState()
+                }
+                mapView.mapboxMap.subscribeCameraChanged {
+                    cameraDebounceJob?.cancel()
+                    cameraDebounceJob = coroutineScope.launch {
+                        delay(200)
+                        syncCameraState()
                     }
                 }
             }
@@ -928,10 +952,16 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
 
                         Button(
                             onClick = {
-                                currentCenter?.let { center ->
+                                val map = mapViewRef?.mapboxMap
+                                val exactCenter = map?.cameraState?.center ?: currentCenter
+                                exactCenter?.let { center ->
                                     customReportLocation = Pair(center.latitude(), center.longitude())
+                                    currentCenter = center
                                 }
-
+                                if (map != null){
+                                    currentZoom = map.cameraState.zoom
+                                    currentBounds = map.coordinateBoundsForCamera(map.cameraState.toCameraOptions())
+                                }
                                 isPickingLocation = false
                                 showBottomSheet = true
                             },
@@ -1232,6 +1262,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     draftDescription = savedDesc
                     draftImageBase64 = savedImg
                     showBottomSheet = false
+                    mapViewRef?.viewport?.idle()
                     isPickingLocation = true
                 },
                 onFormSubmitted = {

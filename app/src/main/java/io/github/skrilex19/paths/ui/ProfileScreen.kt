@@ -2,6 +2,7 @@ package io.github.skrilex19.paths.ui
 
 import android.R
 import android.util.Log.e
+import android.widget.Switch
 import android.widget.Toast
 import androidx.compose.material3.TabRow
 import androidx.compose.foundation.background
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.skrilex19.paths.getCategoryIcon
+import io.github.skrilex19.paths.network.Toggle2faRequest
 import io.github.skrilex19.paths.network.ReportResponse
 import io.github.skrilex19.paths.network.RetrofitClient
 import io.github.skrilex19.paths.network.TokenManager
@@ -45,12 +47,20 @@ import io.github.skrilex19.paths.network.UserProfileResponse
 import io.github.skrilex19.paths.CategoryIconBadge
 import kotlin.collections.emptyList
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.Switch
 import androidx.compose.ui.focus.focusModifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.TextUnit
 import io.github.skrilex19.paths.local.AppDataBase
+import io.github.skrilex19.paths.network.extractApiError
 import kotlinx.coroutines.launch
 
 @Composable
@@ -72,11 +82,25 @@ fun ProfileScreen(
     var editedDescription by remember { mutableStateOf("") }
     var allAdminReports by remember { mutableStateOf<List<ReportResponse>>(emptyList())}
     var showAboutDialog by remember { mutableStateOf(false) }
+    var changePasswordStep by remember { mutableStateOf(1) }
+    var changePasswordCode by remember { mutableStateOf("") }
+
+    var is2faEnabled by remember { mutableStateOf(true) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmNewPassword by remember { mutableStateOf("") }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var deleteAccountPassword by remember { mutableStateOf("") }
+    var show2faConfirmDialog by remember { mutableStateOf(false) }
+    var pending2faValue by remember { mutableStateOf(false) }
+    var toggle2faCode by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         try {
             val profile = reportApi.getCurrentUser()
-            userProfile = reportApi.getCurrentUser()
+            userProfile = profile
+            is2faEnabled = profile.twoFactorEnabled
             myReports = reportApi.getMyReports()
             if (profile.role == "ADMIN"){
                 allAdminReports = reportApi.getAllReportsForAdmin()
@@ -195,6 +219,46 @@ fun ProfileScreen(
                             text = "Liczba wysłanych zgłoszeń: ${myReports.size}",
                             style = MaterialTheme.typography.bodyMedium
                         )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Logowanie dwuetapowe (2FA)",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Kod jednorazowy na e-mail",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
+                            Switch(
+                                checked = is2faEnabled,
+                                onCheckedChange = { newValue ->
+                                    coroutineScope.launch {
+                                        try {
+                                            val res = reportApi.requesToggle2faCode()
+                                            pending2faValue = newValue
+                                            toggle2faCode = ""
+                                            show2faConfirmDialog = true
+                                            Toast.makeText(
+                                                context,
+                                                res["message"]?.toString() ?: "Wysłano kod na e-mail",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } catch (e: Exception){
+                                            Toast.makeText(context, extractApiError(e), Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -202,6 +266,19 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    OutlinedButton(
+                        onClick = {
+                            currentPassword = ""
+                            newPassword = ""
+                            confirmNewPassword = ""
+                            showChangePasswordDialog = true
+                            changePasswordStep = 1
+                            changePasswordCode = ""
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                       Text("Zmień hasło")
+                    }
                     OutlinedButton(
                         onClick = { showAboutDialog = true},
                         modifier = Modifier.fillMaxWidth()
@@ -214,6 +291,15 @@ fun ProfileScreen(
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {
                         Text("Wyloguj się")
+                    }
+                    TextButton(
+                        onClick = {
+                            deleteAccountPassword = ""
+                            showDeleteAccountDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Usuń konto", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -395,6 +481,207 @@ fun ProfileScreen(
                 confirmButton = {
                     Button(onClick = {showAboutDialog = false}){
                         Text("Zamknij")
+                    }
+                }
+            )
+        }
+        if (showChangePasswordDialog){
+            AlertDialog(
+                onDismissRequest = { showChangePasswordDialog = false},
+                title = {Text("Zmień hasło")},
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (changePasswordStep == 1) {
+                            OutlinedTextField(
+                                value = currentPassword,
+                                onValueChange = { currentPassword = it },
+                                label = { Text("Obecne hasło") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = newPassword,
+                                onValueChange = { newPassword = it },
+                                label = { Text("Nowe hasło (min. 8 znaków i 1 specjalny)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = confirmNewPassword,
+                                onValueChange = { confirmNewPassword = it },
+                                label = { Text("Powtórz nowe hasło") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            Text("Masz włączone 2FA. Wpisz 6 cyfrowy kod wysłany na Twój e-mail, aby zatwierdzić zmianę hasła.")
+                            OutlinedTextField(
+                                value = changePasswordCode,
+                                onValueChange = { if (it.length <= 6) changePasswordCode = it},
+                                label = { Text("Kod 6-cyfry") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        if (newPassword != confirmNewPassword && changePasswordStep == 1) {
+                            Toast.makeText(context, "Nowe hasła nie są identyczne", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        coroutineScope.launch {
+                            try{
+                                if (is2faEnabled && changePasswordStep == 1) {
+                                    val res = reportApi.requestChangePasswordCode(
+                                        mapOf(
+                                            "currentPassword" to currentPassword,
+                                            "newPassword" to newPassword
+                                        )
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        res["message"] ?: "Hasło zostało zmienione!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    changePasswordStep = 2
+                                } else {
+                                    val res = reportApi.changePassword(
+                                        mapOf(
+                                            "currentPassword" to currentPassword,
+                                            "newPassword" to newPassword,
+                                            "code" to changePasswordCode.trim()
+                                        )
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        res["message"] ?: "Hasło zostało zmienione!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    showChangePasswordDialog = false
+                                }
+                            } catch (e: Exception) {
+                                Toast.makeText(context, extractApiError(e), Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) {
+                        Text(if (is2faEnabled && changePasswordStep == 1) "Wyślij kod" else "Zapisz hasło")
+                    }
+
+                },
+                dismissButton = {
+                    TextButton(onClick = { showChangePasswordDialog = false} ){
+                        Text("Anuluj")
+                    }
+                }
+            )
+        }
+        if (showDeleteAccountDialog) {
+            AlertDialog(
+                onDismissRequest = { showDeleteAccountDialog = false },
+                title = { Text("Usuń konto")},
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Ta operacja jest nieodwracalna. Zostaną usunięte Twoje konto, zgłoszenia i głosy.")
+                        OutlinedTextField(
+                            value = deleteAccountPassword,
+                            onValueChange = { deleteAccountPassword = it},
+                            label = { Text("Potwierdź obecnym hasłem")},
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            coroutineScope.launch {
+                                try {
+                                    val res = reportApi.deleteAccount(
+                                        mapOf("password" to deleteAccountPassword)
+                                    )
+                                    showDeleteAccountDialog = false
+                                    Toast.makeText(context,res["message"] ?: "Konto zostało usuniete",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    onLogout()
+                                } catch (e: Exception){
+                                    Toast.makeText(context, extractApiError(e), Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Text("Usuń konto")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDeleteAccountDialog = false }) {
+                        Text("Anuluj")
+                    }
+                }
+            )
+        }
+        if (show2faConfirmDialog){
+            AlertDialog(
+                onDismissRequest = { show2faConfirmDialog = false},
+                title = { Text(if (pending2faValue) "Włącz 2FA" else "Wyłącz 2FA")},
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (pending2faValue)
+                            "Wpisz 6 cyfrowy kod wysłany na twój e-mail, aby włączyć logowanie dwuetapowe"
+                        else
+                            "Wpisz 6 cyfrowy kod wysłany na twój e-mail, aby wyłączyć logowanie dwuetapowe"
+                    )
+                        OutlinedTextField(
+                            value = toggle2faCode,
+                            onValueChange = { if (it.length <= 6) toggle2faCode = it},
+                            label = { Text("Kod 6-cyfrowy")},
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        coroutineScope.launch {
+                            try {
+                                val res = reportApi.toggle2fa(
+                                    Toggle2faRequest(
+                                        enabled = pending2faValue,
+                                        code = toggle2faCode.trim()
+                                    )
+                                )
+                                is2faEnabled = res.twoFactorEnabled
+                                show2faConfirmDialog = false
+                                Toast.makeText(
+                                    context,
+                                    res.message,
+                                            Toast.LENGTH_SHORT
+                                ).show()
+                            } catch (e: Exception){
+                                Toast.makeText(context, extractApiError(e), Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) {
+                        Text("Potwierdź")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { show2faConfirmDialog = false}) {
+                            Text("Anuluj")
                     }
                 }
             )

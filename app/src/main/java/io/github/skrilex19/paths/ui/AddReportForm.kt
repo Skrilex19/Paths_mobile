@@ -52,6 +52,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusModifier
@@ -63,6 +64,7 @@ import io.github.skrilex19.paths.local.scheduleSyncWork
 import io.github.skrilex19.paths.CategoryIconBadge
 import java.io.ByteArrayOutputStream
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 
 
 @SuppressLint("MissingPermission")
@@ -83,8 +85,8 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
 
     val fusedLocationClient = remember { com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)}
 
-    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(customLocation) }
-    var isLocationLoading by remember { mutableStateOf(customLocation == null) }
+    var userLocation by remember (customLocation) { mutableStateOf<Pair<Double, Double>?>(customLocation) }
+    var isLocationLoading by remember (customLocation) { mutableStateOf(customLocation == null) }
 
     var imageBase64 by remember {mutableStateOf<String?>(initialImageBase64)}
 
@@ -168,7 +170,9 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                         { CategoryIconBadge(categoryName = cat.name, size = 28.dp)}
                     },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedDropdown) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
+                    modifier = Modifier
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth()
                 )
 
                 ExposedDropdownMenu(
