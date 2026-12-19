@@ -142,7 +142,8 @@ class HazardMonitorService : Service(){
                                     categoryName = r.categoryName,
                                     authorNickname = r.authorNickname,
                                     radius = r.radius,
-                                    expiresAt = r.expiresAt
+                                    expiresAt = r.expiresAt,
+                                    locationName = r.locationName
                                 )
                             }
                             reportDao.insertReports(freshEntities)

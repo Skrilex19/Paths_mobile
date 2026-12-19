@@ -1,6 +1,7 @@
 package io.github.skrilex19.paths.ui
 
 import android.R
+import android.annotation.SuppressLint
 import android.util.Log.e
 import android.widget.Switch
 import android.widget.Toast
@@ -59,10 +60,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.TextUnit
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import io.github.skrilex19.paths.local.AppDataBase
+import io.github.skrilex19.paths.local.HazardMonitorService
 import io.github.skrilex19.paths.network.extractApiError
 import kotlinx.coroutines.launch
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
+@SuppressLint("MissingPermission")
 @Composable
 fun ProfileScreen(
     tokenManager: TokenManager,
@@ -85,7 +93,7 @@ fun ProfileScreen(
     var changePasswordStep by remember { mutableStateOf(1) }
     var changePasswordCode by remember { mutableStateOf("") }
 
-    var is2faEnabled by remember { mutableStateOf(true) }
+    var is2faEnabled by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var currentPassword by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -95,6 +103,9 @@ fun ProfileScreen(
     var show2faConfirmDialog by remember { mutableStateOf(false) }
     var pending2faValue by remember { mutableStateOf(false) }
     var toggle2faCode by remember { mutableStateOf("") }
+    var nearbyActiveUsers by remember { mutableStateOf<Int?>(null) }
+    var isOffline by remember { mutableStateOf(false) }
+    BackHandler { onBackToMap()}
 
     LaunchedEffect(Unit) {
         try {
@@ -105,7 +116,35 @@ fun ProfileScreen(
             if (profile.role == "ADMIN"){
                 allAdminReports = reportApi.getAllReportsForAdmin()
             }
+            val knownGps = HazardMonitorService.lastKnownUserGps.value
+            if (knownGps != null){
+                try {
+                    val nearbyRes = reportApi.getNearbyActiveUsers(lon = knownGps.second, lat = knownGps.first)
+                    nearbyActiveUsers = nearbyRes.activeUsers
+                } catch (_: Exception){
+
+                }
+            } else{
+                try {
+                    LocationServices.getFusedLocationProviderClient(context)
+                        .getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                        .addOnSuccessListener { loc ->
+                            if (loc != null){
+                                coroutineScope.launch {
+                                    try {
+                                        val nearbyRes = reportApi.getNearbyActiveUsers(lon = loc.longitude, lat = loc.latitude)
+                                        nearbyActiveUsers = nearbyRes.activeUsers
+                                    } catch (_: Exception){
+
+                                    }
+                                }
+                            }
+                        }
+                } catch (_: SecurityException){
+                }
+            }
         } catch (e: Exception) {
+            if (e is java.io.IOException) isOffline = true
             e("PROFILE", "Błąd pobierania profilu: ${e.message}")
         } finally {
             isLoading = false
@@ -166,7 +205,9 @@ fun ProfileScreen(
             }
         } else if (selectedTab == 0) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Card(
@@ -211,8 +252,13 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.height(16.dp))
 
                         Text(
-                            text = "Rola w systemie: ${userProfile?.role ?: "USER"}",
-                            style = MaterialTheme.typography.bodyMedium
+                            text = when{
+                                nearbyActiveUsers != null -> "Aktywni turyści w okolicy (10km): $nearbyActiveUsers"
+                                isOffline -> "Aktywni turyści w okolicy: tryb offline"
+                                else -> "Aktywni turyści w okolicy (10km): ustalanie GPS..."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
@@ -353,7 +399,7 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -384,7 +430,7 @@ fun ProfileScreen(
                                                     ).show()
                                                 } catch (e: Exception) {
                                                     Toast.makeText(
-                                                        context, "Błąd usuwania: ${e.message}",
+                                                        context, extractApiError(e),
                                                         Toast.LENGTH_SHORT
                                                     ).show()
                                                 }
@@ -438,7 +484,7 @@ fun ProfileScreen(
                                 } catch (e: Exception) {
                                     Toast.makeText(
                                         context,
-                                        "Błąd edycji: ${e.message}",
+                                        extractApiError(e),
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }

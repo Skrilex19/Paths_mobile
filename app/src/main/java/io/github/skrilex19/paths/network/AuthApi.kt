@@ -49,10 +49,12 @@ interface AuthApi {
     suspend fun forgotPassword(@Body body: Map<String, String>): Map<String, String>
 
 
-
 }
 
 fun extractApiError(e: Exception): String{
+    if (e is java.io.IOException){
+        return "Brak połączenia z serwerem. Sprawdź dostęp do internetu"
+    }
     if (e is retrofit2.HttpException) {
         try {
             val raw = e.response()?.errorBody()?.string()

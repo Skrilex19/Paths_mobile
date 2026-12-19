@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,7 +39,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.text.font.FontWeight
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -45,6 +50,18 @@ import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import androidx.compose.material.icons.filled.Forum
+import com.mapbox.maps.extension.style.style
+import io.github.skrilex19.paths.network.extractApiError
+
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 
 @Composable
@@ -53,6 +70,7 @@ fun ReportDetailsSheet(
     tokenManager: TokenManager,
     currentUserNickname: String? = null,
     isAdmin: Boolean = false,
+    onOpenForumForReport: (ReportResponse) -> Unit = {},
     onVoteFinished: () -> Unit
 ) {
     val context = LocalContext.current
@@ -66,6 +84,7 @@ fun ReportDetailsSheet(
             if (currentUserNickname != null) (currentUserNickname == report.authorNickname) else null
         )
     }
+    var showFullScreenImage by remember { mutableStateOf(false) }
 
     LaunchedEffect(report.id) {
         if (isOwner == null) {
@@ -122,8 +141,16 @@ fun ReportDetailsSheet(
                     color = MaterialTheme.colorScheme.outline
                 )
             }
+            if (!report.locationName.isNullOrBlank()){
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Miejsce: ${report.locationName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
             Spacer(modifier = Modifier.height(16.dp))
-
             Text(text = "Opis zagrożenia:", style = MaterialTheme.typography.labelLarge)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -131,8 +158,8 @@ fun ReportDetailsSheet(
                 style = MaterialTheme.typography.bodyLarge)
 
             if (!report.imageUrl.isNullOrBlank()) {
-                val bitmap = remember (report.imageUrl) { base64ToBitmap(report.imageUrl) }
-                if (bitmap != null){
+                val bitmap = remember(report.imageUrl) { base64ToBitmap(report.imageUrl) }
+                if (bitmap != null) {
                     Spacer(modifier = Modifier.height(12.dp))
                     Image(
                         bitmap = bitmap.asImageBitmap(),
@@ -140,9 +167,45 @@ fun ReportDetailsSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp)
-                            .clip(RoundedCornerShape(12.dp)),
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showFullScreenImage = true },
                         contentScale = ContentScale.Crop
                     )
+                    if (showFullScreenImage) {
+                        Dialog(
+                            onDismissRequest = { showFullScreenImage = false },
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.92f))
+                                    .clickable { showFullScreenImage = false },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = "Pełne zdjęcie zagrożenia",
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                                IconButton(
+                                    onClick = { showFullScreenImage = false },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(16.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Zamknij",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -253,7 +316,7 @@ fun ReportDetailsSheet(
                                 } catch (e: Exception) {
                                     Toast.makeText(
                                         context,
-                                        "Błąd: ${e.message}",
+                                        extractApiError(e),
                                         Toast.LENGTH_SHORT
                                     )
                                         .show()
@@ -293,7 +356,7 @@ fun ReportDetailsSheet(
                                 } catch (e: Exception) {
                                     Toast.makeText(
                                         context,
-                                        "Błąd: ${e.message}",
+                                        extractApiError(e),
                                         Toast.LENGTH_SHORT
                                     )
                                         .show()
@@ -307,6 +370,20 @@ fun ReportDetailsSheet(
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedButton(
+                onClick = { onOpenForumForReport(report)},
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Forum,
+                    contentDescription = "Forum",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Dyskusja o tym zgłoszeniu")
+            }
             if (isAdmin){
                 Spacer(modifier = Modifier.height(16.dp))
                 HorizontalDivider()
@@ -319,7 +396,7 @@ fun ReportDetailsSheet(
                                 Toast.makeText(context, "Usunięto zgłoszenie (ADMIN)", Toast.LENGTH_SHORT).show()
                                 onVoteFinished()
                             } catch (e: Exception){
-                                Toast.makeText(context, "Błąd usuwania: ${e.message}", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, extractApiError(e), Toast.LENGTH_SHORT).show()
                             }
                         }
                     },

@@ -24,7 +24,8 @@ data class LocalReport(
     val radius: Int,
     val categoryId: Long? = null,
     @ColumnInfo(name = "pending_sync") val pendingSync: Boolean = false,
-    val expiresAt: String? = null
+    val expiresAt: String? = null,
+    val locationName: String? = null
 )
 
 @Entity(tableName = "local_categories")
@@ -64,7 +65,7 @@ interface ReportDao{
     suspend fun deleteSyncedReportsInBoundingBox(minLon: Double, minLat: Double, maxLon: Double, maxLat: Double)
 }
 
-@Database(entities = [LocalReport::class, LocalCategory::class], version = 3, exportSchema = false)
+@Database(entities = [LocalReport::class, LocalCategory::class], version = 4, exportSchema = false)
 abstract class AppDataBase : RoomDatabase(){
     abstract fun reportDao(): ReportDao
 

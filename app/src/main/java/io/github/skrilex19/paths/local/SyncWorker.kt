@@ -37,7 +37,8 @@ class SyncWorker(
                     imageUrl = localReport.imageUrl,
                     lon = localReport.lon,
                     lat = localReport.lat,
-                    categoryId = localReport.categoryId ?: 1L
+                    categoryId = localReport.categoryId ?: 1L,
+                    locationName = localReport.locationName
                 )
                 reportApi.addReport(request)
 

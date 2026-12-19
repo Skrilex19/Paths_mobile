@@ -95,6 +95,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
+                enabled = !isLoading,
                 onClick = {
                     coroutineScope.launch {
                         isLoading = true
@@ -184,6 +185,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
+                enabled = !isLoading,
                 onClick = {
                     coroutineScope.launch {
                         isLoading = true
@@ -283,7 +285,9 @@ fun LoginScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
+
+                Button( enabled = !isLoading,
+                    onClick = {
                     isLoading = true
                     coroutineScope.launch {
                         try {

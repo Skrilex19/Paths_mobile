@@ -83,6 +83,7 @@ import com.mapbox.maps.plugin.viewport.viewport
 import com.mapbox.maps.viewannotation.annotationAnchor
 import com.mapbox.maps.viewannotation.geometry
 import com.mapbox.maps.viewannotation.viewAnnotationOptions
+import io.github.skrilex19.paths.ui.ForumScreen
 import io.github.skrilex19.paths.local.AppDataBase
 import io.github.skrilex19.paths.local.LocalCategory
 import io.github.skrilex19.paths.local.LocalReport
@@ -113,11 +114,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import com.mapbox.maps.MapView
+import io.github.skrilex19.paths.network.extractApiError
 import kotlinx.coroutines.Job
 
 
 enum class AppScreen{
-    LOGIN, REGISTER, MAP, PROFILE
+    LOGIN, REGISTER, MAP, PROFILE, FORUM
 }
 data class ReportCluster(
     val categoryName: String,
@@ -286,6 +288,8 @@ class MainActivity : ComponentActivity() {
             var currentScreen by remember {
                 mutableStateOf(if (tokenManager.isTokenValid()) AppScreen.MAP else AppScreen.LOGIN)
             }
+            var forumTargetReport by remember { mutableStateOf<ReportResponse?>(null) }
+            var pendingMapFocusPoint by remember { mutableStateOf<Pair<Double, Double>?>(null) }
 
             when (currentScreen) {
                 AppScreen.LOGIN -> {
@@ -305,6 +309,8 @@ class MainActivity : ComponentActivity() {
 
                 AppScreen.MAP -> {
                     MapScreen(
+                        initialFocusLocation = pendingMapFocusPoint,
+                        onFocusConsumed = { pendingMapFocusPoint = null},
                         onSessionExpired = {
                             HazardMonitorService.dismissPrompt()
                             HazardMonitorService.currentUserNickname.value = null
@@ -313,6 +319,10 @@ class MainActivity : ComponentActivity() {
                         },
                         onNavigateToProfile = {
                             currentScreen = AppScreen.PROFILE
+                        },
+                        onNavigateToForum = { report ->
+                            forumTargetReport = report
+                            currentScreen = AppScreen.FORUM
                         }
                     )
                 }
@@ -329,13 +339,35 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+
+                AppScreen.FORUM -> {
+                    ForumScreen(
+                        tokenManager = tokenManager,
+                        initialReportFilter = forumTargetReport,
+                        onBackToMap = {
+                            forumTargetReport = null
+                            currentScreen = AppScreen.MAP
+                        },
+                        onNavigateToReportOnMap = {lon, lat ->
+                            forumTargetReport = null
+                            pendingMapFocusPoint = Pair(lon, lat)
+                            currentScreen = AppScreen.MAP
+                        }
+                    )
+                }
             }
         }
     }
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit = {}) {
+fun MapScreen(
+    initialFocusLocation: Pair<Double, Double>? = null,
+    onFocusConsumed: () -> Unit = {},
+    onSessionExpired: () -> Unit = {},
+    onNavigateToProfile: () -> Unit = {},
+    onNavigateToForum: (ReportResponse?) -> Unit = {}
+    ) {
     val context = LocalContext.current
     val tokenManager = remember { TokenManager(context) }
     var currentCenter by remember { mutableStateOf<Point?>(null) }
@@ -462,7 +494,10 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
         if (bounds != null) {
             try {
                 isOfflineMode = false
-                pendingSyncCount = reportDao.getPendingReports().size
+                val pendingReports = reportDao.getPendingReports()
+                pendingSyncCount = pendingReports.size
+                val activePendingIds = pendingReports.map { it.id }.toSet()
+
                 val remoteReports = reportApi.getReportsInBoundingBox(
                     minLon = bounds.southwest.longitude(),
                     minLat = bounds.southwest.latitude(),
@@ -480,7 +515,10 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 disappearedInBounds.forEach { expiredId ->
                     reportDao.deleteReportById(expiredId)
                 }
-                val newExpiredIds = (expiredReportIds + disappearedInBounds) - remoteIds
+                val syncedPendingIds = mergedReports
+                    .filter { it.id < 0 && it.id !in activePendingIds }
+                    .map { it.id }
+                val newExpiredIds = (expiredReportIds + disappearedInBounds + syncedPendingIds) - remoteIds
 
                 reportDao.deleteSyncedReportsInBoundingBox(
                     minLon = bounds.southwest.longitude(),
@@ -498,7 +536,8 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         categoryName = report.categoryName,
                         authorNickname = report.authorNickname,
                         radius = report.radius,
-                        expiresAt = report.expiresAt
+                        expiresAt = report.expiresAt,
+                        locationName = report.locationName
                     )
                 }
                 reportDao.insertReports(localEntitles)
@@ -536,7 +575,8 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         categoryName = local.categoryName,
                         authorNickname = local.authorNickname,
                         radius = local.radius,
-                        expiresAt = local.expiresAt
+                        expiresAt = local.expiresAt,
+                        locationName = local.locationName
                     )
 
                 }
@@ -732,10 +772,12 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                     mapView.location.updateSettings {
                         enabled = true
                     }
-                    mapView.viewport.transitionTo(
-                        mapView.viewport.makeFollowPuckViewportState(),
-                        mapView.viewport.makeImmediateViewportTransition(),
-                    )
+                    if (initialFocusLocation == null) {
+                        mapView.viewport.transitionTo(
+                            mapView.viewport.makeFollowPuckViewportState(),
+                            mapView.viewport.makeImmediateViewportTransition(),
+                        )
+                    }
                 }
 
             }
@@ -761,6 +803,21 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                         }
                     )
                     searchedLocation = null
+                }
+            }
+            MapEffect(initialFocusLocation) { mapView ->
+                initialFocusLocation?.let { (lon, lat) ->
+                    mapView.viewport.idle()
+                    mapView.mapboxMap.easeTo(
+                        CameraOptions.Builder()
+                            .center(fromLngLat(lon,lat))
+                            .zoom(14.5)
+                            .build(),
+                        mapAnimationOptions{
+                            duration(850)
+                        }
+                    )
+                    onFocusConsumed()
                 }
             }
 
@@ -831,6 +888,20 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                             )
                         }
                     }
+                }
+
+                FloatingActionButton(
+                    onClick = { onNavigateToForum(null)},
+                    shape = RoundedCornerShape(50),
+                    containerColor = Color.White,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Forum,
+                        contentDescription = "Forum",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 FloatingActionButton(
@@ -1050,7 +1121,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                     } catch (e: Exception) {
                                         Toast.makeText(
                                             context,
-                                            "Błąd ${e.message}",
+                                            extractApiError(e),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -1087,7 +1158,7 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                                     } catch (e: Exception) {
                                         Toast.makeText(
                                             context,
-                                            "Błąd: ${e.message}",
+                                            extractApiError(e),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }
@@ -1285,6 +1356,10 @@ fun MapScreen(onSessionExpired: () -> Unit = {}, onNavigateToProfile: () -> Unit
                 tokenManager = tokenManager,
                 currentUserNickname = currentUserNickname,
                 isAdmin = (currentUserRole == "ADMIN"),
+                onOpenForumForReport = { report ->
+                    showFullReportDetials = false
+                    onNavigateToForum(report)
+                },
                 onVoteFinished = {
                     showFullReportDetials = false
                     selectedReportForDetails = null

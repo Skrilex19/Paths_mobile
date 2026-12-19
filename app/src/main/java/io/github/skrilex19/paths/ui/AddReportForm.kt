@@ -89,6 +89,8 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
     var isLocationLoading by remember (customLocation) { mutableStateOf(customLocation == null) }
 
     var imageBase64 by remember {mutableStateOf<String?>(initialImageBase64)}
+    var locationName by remember { mutableStateOf("") }
+    var isResolvingLocation by remember { mutableStateOf(false) }
 
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
@@ -144,6 +146,20 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                 isLocationLoading = false
 
             }}
+    }
+    LaunchedEffect(userLocation) {
+        val loc = userLocation ?: return@LaunchedEffect
+        isResolvingLocation = true
+        try {
+            val res = reportApi.resolveLocation(lon = loc.second, lat = loc.first)
+            val detected = res["locationName"] ?: ""
+            if (detected.isNotBlank()){
+                locationName = detected
+            }
+        } catch (_: Exception){}
+        finally {
+            isResolvingLocation = false
+        }
     }
 
     Column(modifier = Modifier
@@ -259,6 +275,20 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
             }
             Spacer(modifier = Modifier.height(8.dp))
 
+            OutlinedTextField(
+                value = locationName,
+                onValueChange = { locationName = it},
+                label = {
+                    Text(
+                        if (isResolvingLocation) "Wykrywanie miejsca / szczytu..."
+                        else "Miejsce / szczyt (opcjonalnie)"
+                    )
+                },
+                placeholder = { Text("np. Klimczok, szlak czerwony")},
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { onPickLocationOnMap(selectedCategory,description, imageBase64)},
                 modifier = Modifier.fillMaxWidth()
@@ -286,7 +316,8 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                                 imageUrl = imageBase64,
                                 lon = userLocation!!.second,
                                 lat = userLocation!!.first,
-                                categoryId = selectedCategory!!.id
+                                categoryId = selectedCategory!!.id,
+                                locationName = locationName.trim().ifBlank { null }
                             )
                             val response = reportApi.addReport(request)
                             Toast.makeText(
@@ -306,7 +337,8 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
                                 authorNickname = "Lokalnie (pending_sync)",
                                 radius = 100,
                                 categoryId = selectedCategory!!.id,
-                                pendingSync = true
+                                pendingSync = true,
+                                locationName = locationName.trim().ifBlank { null }
                             )
                             reportDao.insertSingleReport(offlineReportRequest)
                             scheduleSyncWork(context)
@@ -329,7 +361,7 @@ fun AddReportForm (tokenManager: TokenManager, customLocation: Pair<Double, Doub
     }
 }
 fun bitmapToBase64(bitmap: Bitmap): String {
-    val maxDimension = 600
+    val maxDimension = 1200
     val ratio = minOf(
         maxDimension.toFloat() / bitmap.width,
         maxDimension.toFloat() /bitmap.height,
@@ -340,7 +372,7 @@ fun bitmapToBase64(bitmap: Bitmap): String {
     val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
 
     val outputStream = ByteArrayOutputStream()
-    scaled.compress(Bitmap.CompressFormat.JPEG, 65, outputStream)
+    scaled.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
     val bytes = outputStream.toByteArray()
     return Base64.encodeToString(bytes, Base64.NO_WRAP)
 }
